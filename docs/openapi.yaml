@@ -35,6 +35,14 @@ paths:
           name: pageIndex
           schema: { type: integer, minimum: 1 }
         - in: query
+          name: fromDate
+          description: Inclusive start date (YYYY-MM-DD, Vietnam UTC+7) for history filtering.
+          schema: { type: string, format: date }
+        - in: query
+          name: toDate
+          description: Inclusive end date (YYYY-MM-DD, Vietnam UTC+7) for history filtering.
+          schema: { type: string, format: date }
+        - in: query
           name: bookingIds
           description: JSON encoded array of Booking IDs for preview_conflicts.
           schema: { type: string, example: '["BOOK-001","BOOK-002"]' }

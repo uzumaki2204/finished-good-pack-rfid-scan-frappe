@@ -41,6 +41,7 @@ def after_migrate():
     indexes = (
         ("RFID Scan Session", ["session_started_at", "name"], "fg_rfid_report_date"),
         ("RFID Scan Session", ["company", "status", "session_started_at"], "fg_rfid_session_scope"),
+        ("RFID Scan Session", ["company", "status", "session_completed_at"], "fg_rfid_history_scope"),
         ("RFID Booking Snapshot", ["session", "booking_id"], "fg_rfid_booking_scope"),
         ("RFID Scan Detail", ["company", "normalized_rfid"], "fg_rfid_duplicate_scope"),
         ("RFID Scan Detail", ["session", "scanned_at"], "fg_rfid_scan_session"),

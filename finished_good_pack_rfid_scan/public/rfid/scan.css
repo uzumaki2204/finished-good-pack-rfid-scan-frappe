@@ -159,3 +159,26 @@ html.rfid-scan-page,html.rfid-scan-page body { overscroll-behavior-y:none; }
 #rfid-app .rfid-box-retention-help summary:focus-visible { outline:3px solid #25a6d7; outline-offset:2px; }
 #rfid-app .rfid-box-retention-note { display:block; flex-basis:100%; width:100%; padding-top:4px; color:var(--rfid-muted); font-size:12px; line-height:1.45; }
 #rfid-app.rfid-dark .rfid-box-no-rfid-note { background:#4d3e1d; color:#ffe29b; }
+/* ── History date filter ── */
+#rfid-app .rfid-history-filter { margin:0 0 12px; padding:8px 10px; background:var(--rfid-surface); border-radius:12px; border:1px solid var(--rfid-line); }
+#rfid-app .rfid-history-filter-row { display:flex; align-items:flex-end; gap:8px; }
+#rfid-app .rfid-filter-field { flex:1 1 0; min-width:0; }
+#rfid-app .rfid-filter-label { display:block; font-size:11px; font-weight:650; color:var(--rfid-muted); margin-bottom:4px; }
+#rfid-app .rfid-history-filter input[type="date"] { height:36px; min-height:36px; padding:4px 6px; font-size:13px; }
+#rfid-app .rfid-filter-clear { flex:0 0 36px; width:36px; height:36px; min-height:36px; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; }
+@media(max-width:359px) { #rfid-app .rfid-history-filter-row { flex-wrap:wrap; } #rfid-app .rfid-filter-field { flex:1 1 110px; } }
+/* ── Compact completed card ── */
+#rfid-app .is-completed .rfid-card-top { align-items:flex-start; margin-bottom:6px; }
+#rfid-app .is-completed .rfid-session-card-title { min-width:0; flex:1; line-height:1.35; }
+#rfid-app .is-completed .rfid-card-top .btn { flex-shrink:0; white-space:nowrap; min-height:34px; padding:4px 12px; font-size:12px; }
+#rfid-app .rfid-card-meta-compact { font-size:12px; line-height:1.45; color:var(--rfid-muted); overflow-wrap:anywhere; }
+#rfid-app .rfid-card-meta-compact > div + div { margin-top:1px; }
+#rfid-app .rfid-card-timestamp { font-size:11px; color:var(--rfid-muted); margin-top:2px; }
+#rfid-app .is-completed .rfid-card-metrics { margin:8px 0 0; }
+#rfid-app .is-completed .rfid-card-metrics > div { padding:6px 8px; }
+#rfid-app .is-completed .rfid-card-metrics small { font-size:10px; }
+#rfid-app .is-completed .rfid-card-metrics strong { font-size:14px; }
+/* ── History pagination / load-more ── */
+#rfid-app .rfid-history-pagination { display:flex; align-items:center; justify-content:space-between; margin-top:10px; gap:8px; }
+#rfid-app .rfid-history-pagination .rfid-history-count { font-size:12px; color:var(--rfid-muted); }
+#rfid-app .rfid-history-pagination .btn { font-size:12px; min-height:36px; white-space:nowrap; }

@@ -17,7 +17,7 @@ def asset_version():
     digest = hashlib.sha256()
     paths = sorted((root / "public" / "rfid").glob("*"))
     paths += sorted((root / "templates").rglob("*.html"))
-    paths += [root / "i18n.json", root / "www" / "finished-good-pack-rfid-scan-sw.js"]
+    paths += [root / "i18n.json", root / "web_page.html", root / "www" / "finished-good-pack-rfid-scan-sw.js"]
     for path in paths:
         if path.is_file():
             digest.update(str(path.relative_to(root)).encode())

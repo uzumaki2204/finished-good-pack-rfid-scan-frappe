@@ -78,7 +78,26 @@
           <div class="frappe-card rfid-setup-card"><div class="rfid-section-heading"><h2 class="h5" data-i18n="ui.active"></h2><button id="refresh-active" type="button" class="btn btn-default" data-i18n="ui.refresh"></button></div><div id="active-list"></div></div>
         </section>
         <section id="home-history-panel" role="tabpanel" aria-labelledby="home-tab-history" hidden>
-          <div class="frappe-card rfid-setup-card"><div class="rfid-section-heading"><h2 class="h5" data-i18n="ui.history_sessions"></h2><button id="refresh-history" type="button" class="btn btn-default" data-i18n="ui.refresh"></button></div><div id="history-list"></div></div>
+          <div class="frappe-card rfid-setup-card">
+            <div class="rfid-section-heading"><h2 class="h5" data-i18n="ui.history_sessions"></h2><button id="refresh-history" type="button" class="btn btn-default" data-i18n="ui.refresh"></button></div>
+            <div class="rfid-history-filter">
+              <div class="rfid-history-filter-row">
+                <div class="rfid-filter-field">
+                  <label for="history-from-date" class="rfid-filter-label" data-i18n="ui.from_date"></label>
+                  <input id="history-from-date" type="date" class="form-control">
+                </div>
+                <div class="rfid-filter-field">
+                  <label for="history-to-date" class="rfid-filter-label" data-i18n="ui.to_date"></label>
+                  <input id="history-to-date" type="date" class="form-control">
+                </div>
+                <button id="history-clear-filter" type="button" class="btn btn-default rfid-filter-clear" data-i18n-aria="ui.clear_filter" data-i18n-title="ui.clear_filter" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"></path></svg>
+                </button>
+              </div>
+            </div>
+            <div id="history-list"></div>
+            <div id="history-pagination" class="rfid-history-pagination" hidden></div>
+          </div>
         </section>
         <p id="device-summary" class="rfid-device-caption text-muted"></p>
       </section>

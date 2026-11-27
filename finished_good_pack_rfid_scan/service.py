@@ -4,7 +4,7 @@ import hashlib
 import json
 import uuid
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 
 import frappe
 from frappe.model.document import bulk_insert as frappe_bulk_insert
@@ -27,6 +27,7 @@ from finished_good_pack_rfid_scan import scan_storage
 SESSION = "RFID Scan Session"
 SNAPSHOT = "RFID Booking Snapshot"
 SCAN = "RFID Scan Detail"
+VN = timezone(timedelta(hours=7))
 
 
 def _json(value):
@@ -312,15 +313,42 @@ def active_sessions(device_id):
     return [_view_card(frappe.get_doc(SESSION, row.name), device) for row in rows]
 
 
-def history(device_id, status="Completed", page_index=1):
+def _history_date_bound(value, end_of_day=False):
+    if value is None or value == "":
+        return None
+    try:
+        day = datetime.strptime(str(value).strip(), "%Y-%m-%d").date()
+    except (ValueError, TypeError) as error:
+        raise RfidError("error.invalid_request", 400) from error
+    if end_of_day:
+        day += timedelta(days=1)
+    # Match reporting's Vietnam local calendar day against UTC DB timestamps.
+    return datetime.combine(day, time.min, VN).astimezone(timezone.utc).replace(tzinfo=None).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def history(device_id, status="Completed", page_index=1, from_date=None, to_date=None):
     device = approved_device(device_id)
+    page_size = 10
     page_index = max(1, int(page_index or 1))
-    filters = {"company": device.company,
-               "status": status if status in ("Active", "Completed") else "Completed"}
-    total = frappe.db.count(SESSION, filters=filters)
-    rows = frappe.db.get_all(SESSION, filters=filters, fields=["name"], order_by="session_completed_at desc, session_started_at desc", limit_start=(page_index - 1) * 5, limit_page_length=5)
-    return {"items": [_view_card(frappe.get_doc(SESSION, row.name), device) for row in rows], "totalCount": total,
-            "pageIndex": page_index, "pageSize": 5, "totalPages": (total + 4) // 5}
+    resolved_status = status if status in ("Active", "Completed") else "Completed"
+    date_field = "session_started_at" if resolved_status == "Active" else "session_completed_at"
+    filter_list = [
+        ["company", "=", device.company],
+        ["status", "=", resolved_status],
+    ]
+    start_utc = _history_date_bound(from_date)
+    if start_utc:
+        filter_list.append([date_field, ">=", start_utc])
+    end_utc = _history_date_bound(to_date, end_of_day=True)
+    if end_utc:
+        filter_list.append([date_field, "<", end_utc])
+    total = frappe.db.count(SESSION, filters=filter_list)
+    rows = frappe.db.get_all(SESSION, filters=filter_list, fields=["name"],
+                             order_by="session_completed_at desc, session_started_at desc",
+                             limit_start=(page_index - 1) * page_size, limit_page_length=page_size)
+    return {"items": [_view_card(frappe.get_doc(SESSION, row.name), device) for row in rows],
+            "totalCount": total, "pageIndex": page_index, "pageSize": page_size,
+            "totalPages": (total + page_size - 1) // page_size}
 
 
 def get_session(device_id, session_id):

@@ -4,12 +4,14 @@
   const store = window.RfidOffline;
   const $ = id => document.getElementById(id);
   const state = { device: null, session: null, renderedSessionId: null, stream: null, cameraTimer: null, returnView: null,
-    homeTab: 'active', bookingIds: [], scanPaused: false, refreshing: false, activeSessionTab: 'po', activeBoxFilter: 'not-scanned', boxSearch: '', sessionRows: null, completing: false, completionPending: false, completionProgress: null };
+    homeTab: 'active', bookingIds: [], scanPaused: false, refreshing: false, activeSessionTab: 'po', activeBoxFilter: 'not-scanned', boxSearch: '', sessionRows: null, completing: false, completionPending: false, completionProgress: null,
+    historyFromDate: '', historyToDate: '', historyPage: 1, historyItems: [] };
   const SCAN_COMMIT_DELAY_MS = 60;
   let scannerCommitTimer = null;
   let lastFocusedRfidKeyAt = 0;
   let focusedRfidKeyBurst = 0;
   let scanQueue = Promise.resolve();
+  let historyRequestId = 0;
   let scanMetrics = null, scanMetricFrame = null, manualScanScrollY = null;
   let scanFocusTimer = null, scanPointerActive = false;
   const SESSION_TABS = ['po', 'items', 'boxes'];
@@ -573,45 +575,186 @@
       return counts;
     } catch { return new Map(); }
   };
+  const formatCardTime = (timestamp, className = '') => {
+    const date = timestamp ? new Date(timestamp) : null;
+    if (!date || Number.isNaN(date.getTime())) return null;
+    const time = node('time', className, date.toLocaleString(i18n.language === 'vi' ? 'vi-VN' : 'en-US', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }));
+    time.dateTime = date.toISOString();
+    return time;
+  };
+  const buildCardMetrics = metricValues => {
+    const metrics = node('div', 'rfid-card-metrics');
+    for (const [label, number] of metricValues) {
+      const metric = node('div');
+      metric.append(node('small', 'text-muted', i18n.text(label)), node('strong', '', number));
+      metrics.append(metric);
+    }
+    return metrics;
+  };
+  const buildActiveCard = (row, title, scanCounts) => {
+    const card = document.createElement('article');
+    card.className = 'rfid-session-card is-active';
+    const top = node('div', 'rfid-card-top');
+    top.append(node('span', 'rfid-status-pill', i18n.text('ui.scanning_status')));
+    const time = formatCardTime(row.sessionStartedAtUtc, 'text-muted');
+    if (time) top.append(time);
+    const meta = node('div', 'rfid-card-meta text-muted');
+    meta.append(node('div', '', `${i18n.text('ui.driver')}: ${row.driverFullName || '—'}`),
+      node('div', '', i18n.text('ui.item_po', { po: (row.orderNos || []).join(', ') || '—' })));
+    if (row.vehiclePlateNumber) meta.append(node('div', '', `${i18n.text('ui.vehicle')}: ${row.vehiclePlateNumber}`));
+    if (row.readOnly) meta.append(node('div', '', `Chỉ xem · Thiết bị tạo phiên: ${row.deviceName || row.deviceId}`));
+    const count = scanCounts.get(row.sessionId) ?? row.totalScannedCount ?? 0;
+    const metrics = buildCardMetrics([
+      ['ui.metric_scanned', formatCount(count)],
+      ['ui.total_items', formatCount(row.plannedItemCount)],
+      ['ui.planned_boxes', formatCount(row.plannedBoxCount)],
+    ]);
+    const actions = node('div', 'rfid-card-actions');
+    const openButton = document.createElement('button');
+    openButton.type = 'button';
+    openButton.className = 'btn btn-default btn-sm mr-2 mt-2';
+    openButton.textContent = i18n.text(row.readOnly ? 'ui.view_details' : 'ui.continue');
+    openButton.onclick = () => openSession(row.sessionId);
+    actions.append(openButton);
+    if (!row.readOnly) {
+      const completeButton = document.createElement('button');
+      completeButton.type = 'button';
+      completeButton.className = 'btn btn-primary btn-sm mr-2 mt-2';
+      completeButton.textContent = i18n.text('ui.complete_short');
+      completeButton.onclick = async () => { completeButton.disabled = true; try { if (await openSession(row.sessionId)) await beginCompletion(); } finally { completeButton.disabled = false; } };
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'btn btn-danger btn-sm mt-2';
+      deleteButton.textContent = i18n.text('ui.delete');
+      deleteButton.onclick = async () => { deleteButton.disabled = true; try { await deleteSession(row.sessionId); } finally { deleteButton.disabled = false; } };
+      actions.append(completeButton, deleteButton);
+    }
+    card.append(top, title, meta, metrics, actions);
+    return card;
+  };
+  const buildCompletedCard = (row, title) => {
+    const card = document.createElement('article');
+    card.className = 'rfid-session-card is-completed';
+    const topRow = node('div', 'rfid-card-top');
+    const openButton = document.createElement('button');
+    openButton.type = 'button';
+    openButton.className = 'btn btn-default btn-sm';
+    openButton.textContent = i18n.text('ui.view_details');
+    openButton.onclick = () => openSession(row.sessionId);
+    topRow.append(title, openButton);
+    const meta = node('div', 'rfid-card-meta-compact');
+    const driverAndPlate = [
+      `${i18n.text('ui.driver')}: ${row.driverFullName || '—'}`,
+      row.vehiclePlateNumber && `${i18n.text('ui.vehicle')}: ${row.vehiclePlateNumber}`,
+    ].filter(Boolean).join(' · ');
+    meta.append(node('div', '', driverAndPlate),
+      node('div', '', i18n.text('ui.item_po', { po: (row.orderNos || []).join(', ') || '—' })));
+    const count = row.totalScannedCount || 0;
+    const metrics = buildCardMetrics([
+      ['ui.metric_scanned', `${formatCount(count)}/${formatCount(row.plannedItemCount)}`],
+      ['ui.metal_checked', formatCount(row.metalCheckedCount)],
+      ['ui.scanned_boxes', `${formatCount(row.boxScannedCount)}/${formatCount(row.plannedBoxCount)}`],
+    ]);
+    const time = formatCardTime(row.sessionCompletedAtUtc || row.sessionStartedAtUtc);
+    if (time) {
+      const tsLine = node('div', 'rfid-card-timestamp');
+      tsLine.append(time);
+      card.append(topRow, meta, tsLine, metrics);
+    } else {
+      card.append(topRow, meta, metrics);
+    }
+    return card;
+  };
   const sessionCards = (target, rows, emptyKey, active = false, scanCounts = new Map()) => {
     const parent = $(target); parent.replaceChildren();
     if (!rows.length) { const p = document.createElement('p'); p.className = 'text-muted'; p.textContent = i18n.text(emptyKey); parent.append(p); return; }
     for (const row of rows) {
-      const card = document.createElement('article'); card.className = `rfid-session-card ${active ? 'is-active' : 'is-completed'}`;
-      const title = document.createElement('div'); title.textContent = (row.bookingIds || []).join(', ') || row.sessionId;
+      const title = document.createElement('div');
+      title.textContent = (row.bookingIds || []).join(', ') || row.sessionId;
       title.className = 'rfid-session-card-title';
-      const top = node('div', 'rfid-card-top');
-      top.append(node('span', 'rfid-status-pill', i18n.text(active ? 'ui.scanning_status' : 'ui.completed_status')));
-      const timestamp = row.sessionCompletedAtUtc || row.sessionStartedAtUtc;
-      const date = timestamp ? new Date(timestamp) : null;
-      if (date && !Number.isNaN(date.getTime())) {
-        const time = node('time', 'text-muted', date.toLocaleString(i18n.language === 'vi' ? 'vi-VN' : 'en-US', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }));
-        time.dateTime = date.toISOString(); top.append(time);
-      }
-      const meta = node('div', 'rfid-card-meta text-muted');
-      meta.append(node('div', '', `${i18n.text('ui.driver')}: ${row.driverFullName || '—'}`),
-        node('div', '', i18n.text('ui.item_po', { po: (row.orderNos || []).join(', ') || '—' })));
-      if (row.vehiclePlateNumber) meta.append(node('div', '', `${i18n.text('ui.vehicle')}: ${row.vehiclePlateNumber}`));
-      if (row.readOnly) meta.append(node('div', '', `Chỉ xem · Thiết bị tạo phiên: ${row.deviceName || row.deviceId}`));
-      const metrics = node('div', 'rfid-card-metrics');
-      const count = active ? (scanCounts.get(row.sessionId) ?? row.totalScannedCount ?? 0) : (row.totalScannedCount || 0);
-      const metricValues = active
-        ? [['ui.metric_scanned', formatCount(count)], ['ui.total_items', formatCount(row.plannedItemCount)], ['ui.planned_boxes', formatCount(row.plannedBoxCount)]]
-        : [['ui.metric_scanned', `${formatCount(count)}/${formatCount(row.plannedItemCount)}`], ['ui.metal_checked', formatCount(row.metalCheckedCount)], ['ui.scanned_boxes', `${formatCount(row.boxScannedCount)}/${formatCount(row.plannedBoxCount)}`]];
-      for (const [label, number] of metricValues) {
-        const metric = node('div'); metric.append(node('small', 'text-muted', i18n.text(label)), node('strong', '', number)); metrics.append(metric);
-      }
-      const actions = node('div', 'rfid-card-actions');
-      const openButton = document.createElement('button'); openButton.type = 'button'; openButton.className = 'btn btn-default btn-sm mr-2 mt-2'; openButton.textContent = i18n.text(active && !row.readOnly ? 'ui.continue' : 'ui.view_details'); openButton.onclick = () => openSession(row.sessionId);
-      actions.append(openButton);
-      if (active && !row.readOnly) {
-        const completeButton = document.createElement('button'); completeButton.type = 'button'; completeButton.className = 'btn btn-primary btn-sm mr-2 mt-2'; completeButton.textContent = i18n.text('ui.complete_short');
-        completeButton.onclick = async () => { completeButton.disabled = true; try { if (await openSession(row.sessionId)) await beginCompletion(); } finally { completeButton.disabled = false; } };
-        const deleteButton = document.createElement('button'); deleteButton.type = 'button'; deleteButton.className = 'btn btn-danger btn-sm mt-2'; deleteButton.textContent = i18n.text('ui.delete');
-        deleteButton.onclick = async () => { deleteButton.disabled = true; try { await deleteSession(row.sessionId); } finally { deleteButton.disabled = false; } };
-        actions.append(completeButton, deleteButton);
-      }
-      card.append(top, title, meta, metrics, actions); parent.append(card);
+      parent.append(active ? buildActiveCard(row, title, scanCounts) : buildCompletedCard(row, title));
+    }
+  };
+  const historyQueryParams = pageIndex => {
+    const params = { pageIndex };
+    if (state.historyFromDate) params.fromDate = state.historyFromDate;
+    if (state.historyToDate) params.toDate = state.historyToDate;
+    return params;
+  };
+  const syncHistoryFilterControls = () => {
+    const fromInput = $('history-from-date'), toInput = $('history-to-date'), clearButton = $('history-clear-filter');
+    if (fromInput) fromInput.max = state.historyToDate || '';
+    if (toInput) toInput.min = state.historyFromDate || '';
+    if (clearButton) clearButton.disabled = !(state.historyFromDate || state.historyToDate);
+  };
+  const localCalendarDate = timestamp => {
+    const date = timestamp ? new Date(timestamp) : null;
+    if (!date || Number.isNaN(date.getTime())) return '';
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+  const filterLocalHistory = sessions => sessions
+    .filter(s => {
+      if (s.sessionStatus !== 'Completed') return false;
+      if (!state.historyFromDate && !state.historyToDate) return true;
+      const day = localCalendarDate(s.sessionCompletedAtUtc || s.sessionStartedAtUtc);
+      if (!day) return false;
+      if (state.historyFromDate && day < state.historyFromDate) return false;
+      if (state.historyToDate && day > state.historyToDate) return false;
+      return true;
+    })
+    .sort((a, b) => String(b.sessionCompletedAtUtc || b.sessionStartedAtUtc || '').localeCompare(String(a.sessionCompletedAtUtc || a.sessionStartedAtUtc || '')));
+  const renderHistoryPagination = history => {
+    const container = $('history-pagination');
+    if (!container) return;
+    container.replaceChildren();
+    if (!history || !history.totalCount) { container.hidden = true; return; }
+    container.hidden = false;
+    container.append(node('span', 'rfid-history-count', i18n.text('ui.history_count', { shown: state.historyItems.length, total: history.totalCount })));
+    if (history.pageIndex < history.totalPages) {
+      const btn = node('button', 'btn btn-default btn-sm', i18n.text('ui.load_more'));
+      btn.type = 'button';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try { await loadHistory({ append: true }); }
+        finally { if (btn.isConnected) btn.disabled = false; }
+      };
+      container.append(btn);
+    }
+  };
+  const loadOfflineHome = async () => {
+    const [sessions, scanCounts] = await Promise.all([store.all('sessions'), localScanCounts()]);
+    const cached = sessions.filter(s => s.deviceId === state.device.id);
+    sessionCards('active-list', cached.filter(s => s.sessionStatus === 'Active'), 'ui.empty_sessions', true, scanCounts);
+    state.historyPage = 1;
+    state.historyItems = filterLocalHistory(cached);
+    sessionCards('history-list', state.historyItems, 'ui.empty_history');
+    renderHistoryPagination(null);
+  };
+  const loadHistory = async ({ append = false } = {}) => {
+    if (!state.device) return;
+    syncHistoryFilterControls();
+    const requestId = ++historyRequestId;
+    const targetPage = append ? state.historyPage + 1 : 1;
+    if (!navigator.onLine) {
+      const sessions = await store.all('sessions');
+      if (requestId !== historyRequestId) return;
+      state.historyPage = 1;
+      state.historyItems = filterLocalHistory(sessions.filter(s => s.deviceId === state.device.id));
+      sessionCards('history-list', state.historyItems, 'ui.empty_history');
+      renderHistoryPagination(null);
+      return;
+    }
+    try {
+      const history = await api('history', historyQueryParams(targetPage));
+      if (requestId !== historyRequestId) return;
+      state.historyPage = targetPage;
+      state.historyItems = append ? [...state.historyItems, ...history.items] : history.items;
+      sessionCards('history-list', state.historyItems, 'ui.empty_history');
+      renderHistoryPagination(history);
+    } catch (error) {
+      if (requestId !== historyRequestId) return;
+      if (!navigator.onLine) await loadHistory({ append: false });
+      else explain(error);
     }
   };
   const loadHome = async () => {
@@ -619,17 +762,24 @@
     views('home-view'); selectHomeTab(state.homeTab);
     const pageVersion = window.FinishedGoodRfidVersion || i18n.text('ui.not_available');
     $('device-summary').textContent = `${state.device.deviceName} · ${state.device.companyName} · ${i18n.text('ui.page_version')}: ${pageVersion}`;
+    syncHistoryFilterControls();
+    const requestId = ++historyRequestId;
+    state.historyPage = 1;
+    if (!navigator.onLine) {
+      await loadOfflineHome();
+      return;
+    }
     try {
-      const [active, history, scanCounts] = await Promise.all([api('active'), api('history'), localScanCounts()]);
+      const [active, history, scanCounts] = await Promise.all([api('active'), api('history', historyQueryParams(1)), localScanCounts()]);
       sessionCards('active-list', active, 'ui.empty_sessions', true, scanCounts);
+      if (requestId !== historyRequestId) return;
+      state.historyItems = history.items;
       sessionCards('history-list', history.items, 'ui.empty_history');
+      renderHistoryPagination(history);
     } catch (error) {
-      if (!navigator.onLine) {
-        const [sessions, scanCounts] = await Promise.all([store.all('sessions'), localScanCounts()]);
-        const cached = sessions.filter(s => s.deviceId === state.device.id);
-        sessionCards('active-list', cached.filter(s => s.sessionStatus === 'Active'), 'ui.empty_sessions', true, scanCounts);
-        sessionCards('history-list', cached.filter(s => s.sessionStatus === 'Completed'), 'ui.empty_history');
-      } else explain(error);
+      if (requestId !== historyRequestId) return;
+      if (!navigator.onLine) await loadOfflineHome();
+      else explain(error);
     }
   };
   const activate = async id => {
@@ -1136,7 +1286,15 @@
       button.onkeydown = event => navigateTabsWithKeyboard(event, ['active', 'history'], state.homeTab, selectHomeTab);
     }
     renderBookings();
-    $('refresh-active').onclick = loadHome; $('refresh-history').onclick = loadHome;
+    $('refresh-active').onclick = loadHome;
+    $('refresh-history').onclick = () => loadHistory();
+    $('history-from-date').onchange = () => { state.historyFromDate = $('history-from-date').value; loadHistory(); };
+    $('history-to-date').onchange = () => { state.historyToDate = $('history-to-date').value; loadHistory(); };
+    $('history-clear-filter').onclick = () => {
+      state.historyFromDate = ''; state.historyToDate = '';
+      $('history-from-date').value = ''; $('history-to-date').value = '';
+      loadHistory();
+    };
     $('back-home').onclick = async () => { resetScannerBuffer(); state.session = null; resetSessionNavigation(); clearNotice(); await store.remove('meta', 'currentSession'); await loadHome(); };
     $('toggle-scan').onclick = async () => {
       resetScannerBuffer(); state.scanPaused = !state.scanPaused; renderScanMode();
