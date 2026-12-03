@@ -8,7 +8,13 @@ from unittest.mock import patch
 try:
     import frappe  # noqa: F401
 except ImportError:
-    sys.modules["frappe"] = types.ModuleType("frappe")
+    frappe_stub = types.ModuleType("frappe")
+    frappe_stub.__path__ = []
+    sys.modules["frappe"] = frappe_stub
+    sys.modules["frappe.model"] = types.ModuleType("frappe.model")
+    document_stub = types.ModuleType("frappe.model.document")
+    document_stub.bulk_insert = lambda *_args, **_kwargs: None
+    sys.modules["frappe.model.document"] = document_stub
 
 from finished_good_pack_rfid_scan import service
 from finished_good_pack_rfid_scan.errors import RfidError
@@ -18,6 +24,38 @@ from test_plan import fixture
 class ServicePolicyTest(unittest.TestCase):
     def setUp(self):
         self.device = types.SimpleNamespace(name="DEVICE-1", company="COMP-1")
+
+    def test_session_plan_version_omits_unchanged_plan_for_new_client(self):
+        record = types.SimpleNamespace(name="SESSION-1", device=self.device.name, status="Active",
+            total_scanned_count=1, metal_checked_count=0, vehicle_plate_number="", driver_full_name="",
+            note="", session_completed_at=None)
+        booking = fixture()
+        scan = {"bookingId": "B", "finishedGoodPackDetailId": "I",
+                "rfid": "TAG", "scannedAtUtc": "2026-12-03T00:00:00Z",
+                "isMetalCheck": "Y", "itemCode": "NOT_NEEDED"}
+        legacy = {"sessionId": record.name, "purchaseOrders": []}
+        with patch.object(service, "approved_device", return_value=self.device), \
+             patch.object(service, "_session", return_value=record), \
+             patch.object(service, "_load_bookings", return_value=[booking]) as load_bookings, \
+             patch.object(service, "_load_scans", return_value=[scan]), \
+             patch.object(service, "_card", return_value={"sessionId": record.name}) as card, \
+             patch.object(service, "_details", return_value=legacy) as details, \
+             patch.object(service.frappe, "db", types.SimpleNamespace(get_all=lambda *_args, **_kwargs: [
+                 types.SimpleNamespace(booking_id=booking["bookingId"],
+                                       plan_version=booking.get("planVersion", ""))]), create=True):
+            first = service.get_session(self.device.name, record.name, "")
+            self.assertFalse(first["planUnchanged"])
+            self.assertIn("preloadedBookings", first)
+            self.assertNotIn("itemCode", first["scannedItems"][0])
+            second = service.get_session(self.device.name, record.name, first["planVersion"])
+            self.assertTrue(second["planUnchanged"])
+            self.assertNotIn("preloadedBookings", second)
+            self.assertEqual(second["scannedItems"][0]["rfid"], "TAG")
+            load_bookings.assert_called_once()
+            card.assert_called_once()
+            details.assert_not_called()
+            legacy = service.get_session(self.device.name, record.name)
+            self.assertIn("purchaseOrders", legacy)
 
     def test_company_view_never_grants_session_mutations(self):
         record = types.SimpleNamespace(name="SESSION-1", company="COMP-1", device="OWNER", status="Active")
@@ -128,7 +166,6 @@ class ServicePolicyTest(unittest.TestCase):
              patch.object(service, "_session", return_value=session), \
              patch.object(service, "_load_bookings", return_value=[plan]), \
              patch.object(service, "_load_scans", return_value=stored), \
-             patch.object(service, "_duplicate_rfids", return_value=0), \
              patch.object(service, "_insert_scans") as insert, \
              patch.object(service, "_details", side_effect=AssertionError("Full response")), \
              patch.object(service.frappe, "db", types.SimpleNamespace(sql=lambda *_: None), create=True):
@@ -137,16 +174,12 @@ class ServicePolicyTest(unittest.TestCase):
             self.assertEqual(result["totalScannedCount"], 1)
             insert.assert_called_once_with(self.device, session.name, [])
 
-    def test_duplicate_check_batches_large_session(self):
-        scans = [{"rfid": f"TAG-{index}"} for index in range(4500)]
-        queries = []
-        def get_all(_doctype, **kwargs):
-            queries.append(kwargs["filters"]["normalized_rfid"][1])
-            return [types.SimpleNamespace(normalized_rfid="TAG-12")] if "TAG-12" in queries[-1] else []
-        with patch.object(service.frappe, "db", types.SimpleNamespace(get_all=get_all), create=True):
-            self.assertEqual(service._duplicate_rfids(self.device, "SESSION-1", scans), 1)
-        self.assertEqual(len(queries), 9)
-        self.assertTrue(all(len(chunk) <= 500 for chunk in queries))
+    def test_planned_count_uses_booking_and_detail_identity(self):
+        first = fixture()
+        second = {**first, "bookingId": "B-SECOND"}
+        session = types.SimpleNamespace(save=lambda **_: None)
+        service._update_counts(session, [first, second])
+        self.assertEqual(session.planned_item_count, 2)
 
     def test_home_card_counts_boxes_without_loading_rfid_rows(self):
         session = types.SimpleNamespace(name="SESSION-1", status="Completed", company=self.device.company,

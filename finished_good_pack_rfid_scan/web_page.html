@@ -119,6 +119,11 @@
           <div class="form-group"><label for="completion-driver" data-i18n="ui.driver"></label><input id="completion-driver" class="form-control" autocomplete="off" required></div>
           <div class="form-group"><label for="completion-note" data-i18n="ui.note"></label><textarea id="completion-note" class="form-control" rows="3"></textarea></div>
           <button id="completion-photos" type="button" class="btn btn-default btn-block mb-3" data-i18n="ui.photos"></button>
+          <div id="completion-invalid-scans" class="alert alert-danger" role="alert" hidden>
+            <p id="completion-invalid-summary"></p>
+            <ul id="completion-invalid-list" class="rfid-invalid-scan-list"></ul>
+            <button id="discard-invalid-scans" type="button" class="btn btn-danger btn-sm" data-i18n="ui.discard_invalid"></button>
+          </div>
           <div class="d-flex">
             <button id="cancel-completion" type="button" class="btn btn-default flex-grow-1 mr-2" data-i18n="ui.cancel"></button>
             <button id="confirm-completion" type="button" class="btn btn-primary flex-grow-1" data-i18n="ui.confirm_completion"></button>

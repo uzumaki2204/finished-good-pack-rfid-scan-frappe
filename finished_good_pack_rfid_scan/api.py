@@ -15,7 +15,7 @@ READ = {
     "active": lambda d: service.active_sessions(_device(d)),
     "history": lambda d: service.history(_device(d), d.get("status", "Completed"), d.get("pageIndex", 1),
                                           d.get("fromDate"), d.get("toDate")),
-    "session": lambda d: service.get_session(_device(d), d.get("sessionId")),
+    "session": lambda d: service.get_session(_device(d), d.get("sessionId"), d.get("knownPlanVersion")),
     "preview_conflicts": lambda d: service.preview_conflicts(_device(d), _array(d.get("bookingIds"))),
 }
 WRITE = {

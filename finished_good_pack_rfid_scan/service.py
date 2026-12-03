@@ -123,7 +123,7 @@ def _save_snapshot(session, booking, backfill_only=False):
 def _update_counts(session, bookings):
     session.booking_ids_json = _json([booking["bookingId"] for booking in bookings])
     session.planned_item_count = len({
-        item["finishedGoodPackDetailId"]
+        (booking["bookingId"], item["finishedGoodPackDetailId"])
         for booking in bookings for item in booking.get("items", [])
         if item.get("finishedGoodPackDetailId")
     })
@@ -169,7 +169,11 @@ def _card(session, bookings=None, scans=None):
         "totalScannedCount": int(session.total_scanned_count or 0),
         "metalCheckedCount": int(session.metal_checked_count or 0),
         "crossSessionDuplicateCount": int(session.cross_session_duplicate_count or 0),
-        "plannedItemCount": int(session.planned_item_count or 0),
+        "plannedItemCount": len({
+            (booking["bookingId"], item["finishedGoodPackDetailId"])
+            for booking in bookings for item in booking.get("items", [])
+            if item.get("finishedGoodPackDetailId")
+        }) if bookings else int(session.planned_item_count or 0),
         "plannedBoxCount": planned_boxes,
         "mappedPlannedBoxCount": sum(int(booking.get("mappedBoxCount") or 0) for booking in bookings),
         "unmappedPlannedBoxCount": sum(int(booking.get("unmappedBoxCount") or 0) for booking in bookings),
@@ -351,10 +355,47 @@ def history(device_id, status="Completed", page_index=1, from_date=None, to_date
             "totalPages": (total + page_size - 1) // page_size}
 
 
-def get_session(device_id, session_id):
+def get_session(device_id, session_id, known_plan_version=None):
     device = approved_device(device_id)
     session = _session(session_id, device, read_only=True)
-    return {**_details(session), "readOnly": session.device != device.name}
+    if known_plan_version is None:
+        return {**_details(session), "readOnly": session.device != device.name}
+    if known_plan_version:
+        versions = frappe.db.get_all(SNAPSHOT, filters={"session": session.name},
+                                     fields=["booking_id", "plan_version"], order_by="creation asc")
+        version = _hash(_json(sorted((row.booking_id, row.plan_version or "") for row in versions)))
+        if version == known_plan_version:
+            scans = _load_scans(session.name)
+            return {
+                "sessionId": session.name, "sessionStatus": session.status,
+                "readOnly": session.device != device.name, "planVersion": version,
+                "planUnchanged": True,
+                "scannedItems": [{field: scan.get(field) for field in (
+                    "bookingId", "finishedGoodPackDetailId", "rfid", "scannedAtUtc", "isMetalCheck"
+                )} for scan in scans],
+                "totalScannedCount": int(session.total_scanned_count or 0),
+                "metalCheckedCount": int(session.metal_checked_count or 0),
+                "vehiclePlateNumber": session.vehicle_plate_number or "",
+                "driverFullName": session.driver_full_name or "",
+                "note": session.note or "",
+                "sessionCompletedAtUtc": _iso(session.session_completed_at),
+            }
+    bookings = _load_bookings(session.name)
+    scans = _load_scans(session.name)
+    result = {**_card(session, bookings, scans), "readOnly": session.device != device.name}
+    version = _hash(_json(sorted(
+        (booking["bookingId"], booking.get("planVersion", ""))
+        for booking in bookings
+    )))
+    unchanged = bool(known_plan_version) and known_plan_version == version
+    result["planVersion"] = version
+    result["planUnchanged"] = unchanged
+    result["scannedItems"] = [{field: scan.get(field) for field in (
+        "bookingId", "finishedGoodPackDetailId", "rfid", "scannedAtUtc", "isMetalCheck"
+    )} for scan in scans]
+    if not unchanged:
+        result["preloadedBookings"] = bookings
+    return result
 
 
 def preload(device_id, booking_id, session_id=None):

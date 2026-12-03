@@ -399,7 +399,7 @@
       const item = planLookup.get(`${scan.bookingId}|${scan.finishedGoodPackDetailId}`);
       return !item || normalizedRfid(item.rfid) !== normalizedRfid(scan.rfid);
     }).length;
-    if (s.sessionStatus === 'Active' && noLongerValid) warnings.push(`Có ${noLongerValid} lượt quét không còn khớp kế hoạch mới. Dữ liệu quét vẫn được giữ; vui lòng kiểm tra trước khi hoàn thành.`);
+    if (s.sessionStatus === 'Active' && noLongerValid) warnings.push(i18n.text('ui.plan_changed_scans', { count: formatCount(noLongerValid) }));
     show('session-warnings', warnings.length > 0); $('session-warnings').replaceChildren(...warnings.map(w => { const p = document.createElement('p'); p.textContent = w; return p; }));
     const scannedIds = new Set(scans.map(x => `${x.bookingId}|${x.finishedGoodPackDetailId}`));
     const po = new Map(), items = new Map(), boxes = new Map(), poBoxKeys = new Map(), poPendingBoxes = new Map();
@@ -550,10 +550,19 @@
     $('box-search').value = '';
   };
   const saveSession = async session => { state.session = session; await store.put('sessions', session); await store.put('meta', session.sessionId, 'currentSession'); await renderSession(); };
+  const fetchSession = async sessionId => {
+    const cached = await store.get('sessions', sessionId).catch(() => null);
+    const knownPlanVersion = cached?.preloadedBookings?.length ? cached.planVersion || '' : '';
+    let session = await api('session', { sessionId, knownPlanVersion });
+    if (session.planUnchanged && !cached?.preloadedBookings?.length) {
+      session = await api('session', { sessionId, knownPlanVersion: '' });
+    }
+    return session.planUnchanged ? { ...cached, ...session, preloadedBookings: cached.preloadedBookings } : session;
+  };
   const openSession = async sessionId => {
     resetSessionNavigation(); clearNotice();
     try {
-      const session = await api('session', { sessionId });
+      const session = await fetchSession(sessionId);
       scanAcknowledgements.set(session.sessionId, new Set((session.scannedItems || []).map(scan =>
         scan.bookingId+'|'+scan.finishedGoodPackDetailId)));
       await saveSession(session); return true;
@@ -568,11 +577,9 @@
       explain(error); return false;
     }
   };
-  const localScanCounts = async () => {
+  const localScanCounts = async rows => {
     try {
-      const counts = new Map();
-      for (const scan of await store.all('scans')) counts.set(scan.sessionId, (counts.get(scan.sessionId) || 0) + 1);
-      return counts;
+      return new Map(await Promise.all(rows.map(async row => [row.sessionId, await store.countScans(row.sessionId)])));
     } catch { return new Map(); }
   };
   const formatCardTime = (timestamp, className = '') => {
@@ -722,9 +729,10 @@
     }
   };
   const loadOfflineHome = async () => {
-    const [sessions, scanCounts] = await Promise.all([store.all('sessions'), localScanCounts()]);
+    const sessions = await store.all('sessions');
     const cached = sessions.filter(s => s.deviceId === state.device.id);
-    sessionCards('active-list', cached.filter(s => s.sessionStatus === 'Active'), 'ui.empty_sessions', true, scanCounts);
+    const active = cached.filter(s => s.sessionStatus === 'Active');
+    sessionCards('active-list', active, 'ui.empty_sessions', true, await localScanCounts(active));
     state.historyPage = 1;
     state.historyItems = filterLocalHistory(cached);
     sessionCards('history-list', state.historyItems, 'ui.empty_history');
@@ -770,8 +778,8 @@
       return;
     }
     try {
-      const [active, history, scanCounts] = await Promise.all([api('active'), api('history', historyQueryParams(1)), localScanCounts()]);
-      sessionCards('active-list', active, 'ui.empty_sessions', true, scanCounts);
+      const [active, history] = await Promise.all([api('active'), api('history', historyQueryParams(1))]);
+      sessionCards('active-list', active, 'ui.empty_sessions', true, await localScanCounts(active));
       if (requestId !== historyRequestId) return;
       state.historyItems = history.items;
       sessionCards('history-list', history.items, 'ui.empty_history');
@@ -998,6 +1006,54 @@
     if (event.target !== $('rfid-input')) event.stopPropagation();
     appendScannerText(text);
   };
+  const auditSessionScans = async () => {
+    const session = state.session;
+    const planned = new Map();
+    for (const booking of session.preloadedBookings || []) for (const item of booking.items || []) {
+      planned.set(`${booking.bookingId}|${item.finishedGoodPackDetailId}`, item);
+    }
+    const seen = new Map(), invalid = [];
+    const check = (scan, key = null) => {
+      const identity = `${scan?.bookingId || ''}|${scan?.finishedGoodPackDetailId || ''}`;
+      const item = planned.get(identity);
+      const rfid = normalizedRfid(scan?.rfid);
+      let reason = !item || !rfid || normalizedRfid(item.rfid) !== rfid ? 'error.scan_not_in_plan' : null;
+      if (!reason && seen.has(rfid) && seen.get(rfid) !== identity) reason = 'error.scan_duplicate';
+      if (reason) invalid.push({ key, scan, item, reason });
+      else seen.set(rfid, identity);
+    };
+    for (const scan of session.scannedItems || []) check(scan);
+    for (const row of await store.scanRows(session.sessionId)) check(row.payload, row.key);
+    return invalid;
+  };
+  const renderInvalidScans = invalid => {
+    const panel = $('completion-invalid-scans');
+    panel.hidden = !invalid.length;
+    const list = $('completion-invalid-list'); list.replaceChildren();
+    if (!invalid.length) return;
+    $('completion-invalid-summary').textContent = i18n.text('ui.invalid_scans', { count: formatCount(invalid.length) });
+    for (const { scan, item, reason } of invalid) {
+      const line = node('li', '', i18n.text('ui.invalid_scan_item', {
+        rfid: scan?.rfid || i18n.text('ui.not_available'),
+        booking: scan?.bookingId || i18n.text('ui.not_available'),
+        box: item?.dispPackNum || scan?.dispPackNum || i18n.text('ui.not_available'),
+        reason: i18n.text(reason),
+      }));
+      list.append(line);
+    }
+    if (invalid.some(row => !row.key)) list.append(node('li', '', i18n.text('ui.invalid_server_scans')));
+    const removable = invalid.filter(row => row.key);
+    $('discard-invalid-scans').hidden = !removable.length;
+    $('discard-invalid-scans').onclick = async () => {
+      if (!window.confirm(i18n.text('ui.confirm_discard_invalid', { count: formatCount(removable.length) }))) return;
+      try {
+        await store.removeScans(removable.map(row => row.key));
+        savedScanSession = null;
+        renderInvalidScans(await auditSessionScans());
+        await renderSession();
+      } catch { notice('error.offline_storage', 'danger'); }
+    };
+  };
   const beginCompletion = async () => {
     if (state.session?.readOnly || !state.session || state.session.sessionStatus !== 'Active') return;
     if (!navigator.onLine) return notice('ui.network_required', 'warning');
@@ -1021,18 +1077,42 @@
       renderCompletionProgress();
       lockCompletionNavigation(true);
       show('completion-form', true); show('scan-dock', false); show('scan-dock-spacer', false);
+      renderInvalidScans(await auditSessionScans());
       clearNotice(); $('completion-form').scrollIntoView({ block: 'start' });
       ($('completion-vehicle').value ? ($('completion-driver').value ? $('completion-note') : $('completion-driver')) : $('completion-vehicle')).focus();
-    } catch { notice('error.offline_storage', 'danger'); }
+    } catch {
+      state.completing = false;
+      lockCompletionNavigation(false);
+      show('completion-form', false); show('scan-dock', true); show('scan-dock-spacer', true);
+      notice('error.offline_storage', 'danger');
+    }
   };
   const cancelCompletion = () => {
     if (state.completionPending) return;
     state.completing = false;
     state.completionProgress = null;
     renderCompletionProgress();
+    renderInvalidScans([]);
     lockCompletionNavigation(false);
     show('completion-form', false); show('scan-dock', true); show('scan-dock-spacer', true);
     clearNotice(); focusRfidInput();
+  };
+  const finishConfirmedSession = async (session, scans) => {
+    let cacheReady = true;
+    try { await store.clearScans(session.sessionId); } catch { cacheReady = false; }
+    try { await store.put('sessions', { ...state.session, ...session, scannedItems: scans }); } catch { cacheReady = false; }
+    try { await store.remove('meta', 'currentSession'); } catch { cacheReady = false; }
+    state.session = null;
+    state.completing = false;
+    resetSessionNavigation();
+    lockCompletionNavigation(false);
+    let homeReady = true;
+    try { await loadHome(); } catch { homeReady = false; }
+    const message = !homeReady ? 'ui.completed_home_refresh_warning' :
+      cacheReady ? 'ui.uploaded_records' : 'ui.uploaded_records_cache_warning';
+    notice(message, cacheReady && homeReady ? 'success' : 'warning', {
+      uploaded: formatCount(session.totalScannedCount ?? scans.length), total: formatCount(scans.length),
+    });
   };
   const complete = async () => {
     if (state.session?.readOnly || !state.completing || state.completionPending || state.session?.sessionStatus !== 'Active') return;
@@ -1048,24 +1128,36 @@
     for (const id of pendingControls) $(id).disabled = true;
     let total = 0, uploaded = 0;
     try {
+      total = (await scansForSession()).length;
+      state.session = await fetchSession(state.session.sessionId);
+      if (state.session.sessionStatus === 'Completed') {
+        await finishConfirmedSession(state.session, await scansForSession());
+        return;
+      }
+      const invalid = await auditSessionScans();
+      renderInvalidScans(invalid);
+      if (invalid.length) { state.completionProgress = null; renderCompletionProgress(); return; }
       if (!await window.RfidPhotos.prepareCompletion(state.session.sessionId)) return;
       const scans = await scansForSession();
       total = scans.length;
-      const acknowledged = scanAcknowledgements.get(state.session.sessionId) || new Set();
-      const pending = pendingCompletionScans(scans, state.session, acknowledged);
+      const acknowledged = new Set((state.session.scannedItems || []).map(scan =>
+        scan.bookingId+'|'+scan.finishedGoodPackDetailId));
+      scanAcknowledgements.set(state.session.sessionId, acknowledged);
+      const pending = state.session.sessionStatus === 'Completed' ? [] : pendingCompletionScans(scans, state.session, acknowledged);
       uploaded = total - pending.length;
       state.completionProgress = { phase: 'uploading', uploaded, total };
       renderCompletionProgress();
       for (let offset = 0; offset < pending.length; offset += 500) {
         const batch = pending.slice(offset, offset + 500);
-        try { await api('sync_scans', { sessionId: state.session.sessionId, scans: batch }, 'POST'); }
+        let response;
+        try { response = await api('sync_scans', { sessionId: state.session.sessionId, scans: batch }, 'POST'); }
         catch (error) {
           if (error?.code === 'error.session_inactive') break;
           throw error;
         }
         batch.forEach(scan => acknowledged.add(scan.bookingId+'|'+scan.finishedGoodPackDetailId));
         scanAcknowledgements.set(state.session.sessionId, acknowledged);
-        uploaded += batch.length;
+        uploaded = Math.min(total, Math.max(uploaded + batch.length, Number(response?.syncedCount || 0)));
         state.completionProgress = { phase: 'uploading', uploaded, total };
         renderCompletionProgress();
       }
@@ -1075,19 +1167,18 @@
         vehiclePlateNumber, driverFullName, note: value('completion-note') }, 'POST');
       uploaded = Number(session.totalScannedCount ?? scans.length);
       state.completionProgress = { phase: 'complete', uploaded, total };
-      state.completing = false;
-      lockCompletionNavigation(false);
-      let cacheReady = true;
-      try { await store.clearScans(session.sessionId); } catch { cacheReady = false; }
-      try { await store.put('sessions', { ...state.session, ...session, scannedItems: scans }); } catch { cacheReady = false; }
-      try { await store.remove('meta', 'currentSession'); } catch { cacheReady = false; }
-      state.session = null;
-      resetSessionNavigation();
-      await loadHome();
-      notice(cacheReady ? 'ui.uploaded_records' : 'ui.uploaded_records_cache_warning', cacheReady ? 'success' : 'warning', {
-        uploaded: formatCount(uploaded), total: formatCount(scans.length),
-      });
+      await finishConfirmedSession(session, scans);
     } catch (error) {
+      try {
+        const session = await fetchSession(state.session.sessionId);
+        state.session = session;
+        uploaded = Math.max(uploaded, Math.min(total, Number(session.totalScannedCount || 0)));
+        if (session.sessionStatus === 'Completed') {
+          const scans = await scansForSession();
+          await finishConfirmedSession(session, scans);
+          return;
+        }
+      } catch { /* Preserve local scans when the server cannot be reached. */ }
       state.completionProgress = { phase: 'failed', uploaded, total };
       renderCompletionProgress();
       explain(error);
@@ -1205,7 +1296,8 @@
           }
           const next = { ...state.session,
             preloadedBookings: state.session.preloadedBookings.map(b => b.bookingId === updated.bookingId ? updated : b) };
-          next.plannedItemCount = new Set(next.preloadedBookings.flatMap(b => (b.items || []).map(i => i.finishedGoodPackDetailId))).size;
+          next.plannedItemCount = new Set(next.preloadedBookings.flatMap(b =>
+            (b.items || []).map(i => `${b.bookingId}|${i.finishedGoodPackDetailId}`))).size;
           next.plannedBoxCount = next.preloadedBookings.reduce((n,b) => n + Number(b.plannedBoxCount || 0), 0);
           next.planningWarnings = next.preloadedBookings.flatMap(b => b.planningWarnings || []);
           const x = window.scrollX, y = window.scrollY;

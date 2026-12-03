@@ -128,6 +128,7 @@ html.rfid-scan-page,html.rfid-scan-page body { overscroll-behavior-y:none; }
 #rfid-app #completion-form { margin:10px!important; padding:16px!important; border:1px solid var(--rfid-line); border-radius:18px; }
 #rfid-app #completion-form .form-control { min-height:46px; }
 #rfid-app #completion-upload-status { margin:8px; border-radius:12px; font-size:13px; }
+#rfid-app .rfid-invalid-scan-list { max-height:180px; overflow:auto; padding-left:20px; overflow-wrap:anywhere; }
 #rfid-app #item-detail-modal .modal-content { border-radius:20px; border-color:var(--rfid-line); }
 #rfid-app #item-detail-modal .modal-header { border-color:var(--rfid-line); }
 #rfid-app #item-detail-modal .modal-title { font-size:16px; color:#149ec5; }
