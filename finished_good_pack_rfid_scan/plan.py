@@ -71,6 +71,7 @@ def resolve_booking(company, booking, sources, packs, details_by_pack, market_lo
     no_rfid_boxes = []
     unmapped = []
     claimed_boxes = set()
+    markets = {}
     for source in sorted(unique_sources.values(), key=lambda row: (_physical_key(row), key(row.get("setCode")))):
         expected = _physical_key(source)
         matches = [
@@ -100,7 +101,9 @@ def resolve_booking(company, booking, sources, packs, details_by_pack, market_lo
         box_id, pack, details = matches[0]
         claimed_boxes.add(box_id)
         market_code = text(pack.get("sampleCode"))[:2]
-        market = market_lookup(market_code) or {}
+        if market_code not in markets:
+            markets[market_code] = market_lookup(market_code) or {}
+        market = markets[market_code]
         booking_detail_id = stable_uuid(company, "booking-detail", booking_id, source.get("innerContainerId"), source.get("usedPackNum"))
         rfid_details = [(detail, clean_rfid(detail.get("rfid"))) for detail in details]
         rfid_details = [(detail, rfid) for detail, rfid in rfid_details if rfid]

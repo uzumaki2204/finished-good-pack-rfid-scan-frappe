@@ -82,12 +82,41 @@ class SourceRefreshTests(unittest.TestCase):
         self.header["conActShipPackCnt"] = 2
         self.assertTrue(soap.refresh_booking("C", "B", previous=booking())[1]["fullCheck"])
 
+    def test_start_full_read_replaces_stale_cached_rfid(self):
+        self.read.return_value = [{"rfid": "OLD"}]
+        soap.refresh_booking("C", "B")
+        self.read.return_value = [{"rfid": "NEW"}]
+        _, check = soap.refresh_booking("C", "B", full=True)
+        entry = next(iter(next(iter(self.cache_data.values()))["packs"].values()))
+        self.assertEqual((check["detailCalls"], entry["details"][0]["rfid"]), (1, "NEW"))
+
+    def test_light_read_repairs_cached_detail_without_rfid(self):
+        self.read.return_value = [{"rfid": ""}]
+        soap.refresh_booking("C", "B")
+        self.read.return_value = [{"rfid": "RESTORED"}]
+        _, check = soap.refresh_booking("C", "B")
+        entry = next(iter(next(iter(self.cache_data.values()))["packs"].values()))
+        self.assertEqual((check["fullCheck"], check["detailCalls"], entry["details"][0]["rfid"]),
+                         (False, 1, "RESTORED"))
+
     def test_partial_pack_is_retried_and_failed_read_keeps_cache(self):
         self.read.return_value = [{"rfid": ""}]
         soap.refresh_booking("C", "B")
         old = copy.deepcopy(self.cache_data)
         self.read.side_effect = RuntimeError("ERP offline")
         with self.assertRaises(RuntimeError): soap.refresh_booking("C", "B")
+        self.assertEqual(old, self.cache_data)
+
+    def test_parallel_full_failure_keeps_previous_cache_unchanged(self):
+        self.packs["NEW"] = {**self.pack, "innerPackNum": "NEW", "dispPackNum": "2"}
+        self.sources.append({"orderNo": "P", "doNo": "D", "usedPackNum": "2"})
+        soap.refresh_booking("C", "B", full=True)
+        old = copy.deepcopy(self.cache_data)
+        self.read.side_effect = lambda _account, _user, pack: (
+            [{"rfid": "NEW"}] if pack["innerPackNum"] == "K"
+            else (_ for _ in ()).throw(RuntimeError("ERP offline")))
+        with self.assertRaises(RuntimeError):
+            soap.refresh_booking("C", "B", full=True)
         self.assertEqual(old, self.cache_data)
 
     def test_cache_is_scoped_to_company(self):

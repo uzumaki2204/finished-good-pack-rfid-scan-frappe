@@ -91,6 +91,25 @@ class ServicePolicyTest(unittest.TestCase):
                 service.start_session(self.device.name, ["B-1"])
         self.assertEqual((error.exception.key, error.exception.status), ("error.session_conflict", 409))
 
+    def test_start_returns_one_offline_plan_after_snapshot_save(self):
+        booking = fixture()
+        session = types.SimpleNamespace(name="SESSION-1", insert=lambda **_kwargs: None)
+        session.insert = lambda **_kwargs: session
+        events = []
+        with patch.object(service, "approved_device", return_value=self.device), \
+             patch.object(service, "preload_booking", return_value=booking), \
+             patch.object(service, "preview_conflicts", return_value={"sessions": []}), \
+             patch.object(service.frappe, "db", types.SimpleNamespace(sql=lambda *_args: None), create=True), \
+             patch.object(service.frappe, "get_doc", return_value=session, create=True), \
+             patch.object(service, "_save_snapshot", side_effect=lambda *_args: events.append("saved")), \
+             patch.object(service, "_update_counts", side_effect=lambda *_args: events.append("counts")), \
+             patch.object(service, "_details", side_effect=lambda *_args, **kwargs: (
+                 events.append("response") or {"sessionId": session.name, "preloadedBookings": kwargs["bookings"]})):
+            result = service.start_session(self.device.name, ["B-1"])
+        self.assertEqual(events, ["saved", "counts", "response"])
+        self.assertNotIn("preloadedBookings", result)
+        self.assertEqual(result["session"]["preloadedBookings"], [booking])
+
     def test_session_rejects_other_company(self):
         record = types.SimpleNamespace(name="SESSION-1", company="OTHER-COMPANY", device="DEVICE-1", status="Active")
         fake_db = types.SimpleNamespace(exists=lambda *_: True)

@@ -15,6 +15,17 @@ def fixture():
 
 
 class PlanTest(unittest.TestCase):
+    def test_repeated_market_code_is_looked_up_once_per_plan(self):
+        sources = [{"innerContainerId": str(i), "orderNo": "PO", "doNo": "DO",
+                    "sampleCode": "US01", "usedPackNum": str(i)} for i in range(2)]
+        packs = [{"innerPackNum": str(i), "orderNo": "PO", "doNo": "DO",
+                  "sampleCode": "US01", "dispPackNum": str(i)} for i in range(2)]
+        details = {str(i): [{"rfid": f"RFID-{i}"}] for i in range(2)}
+        calls = []
+        result = resolve_booking("C", {"innerBookingId": "B"}, sources, packs, details,
+                                 lambda code: calls.append(code) or {"name": code})
+        self.assertEqual((len(result["items"]), calls), (2, ["US"]))
+
     def test_maps_focused_carton_and_keeps_unmapped_warning(self):
         plan = fixture()
         self.assertEqual((plan["plannedBoxCount"], plan["mappedBoxCount"], plan["unmappedBoxCount"]), (2, 1, 1))

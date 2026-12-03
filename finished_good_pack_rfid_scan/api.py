@@ -1,5 +1,7 @@
 """Tablet API. Every operation resolves the approved Frappe device again."""
 
+import json
+import time
 import traceback
 
 import frappe
@@ -7,6 +9,7 @@ import frappe
 from finished_good_pack_rfid_scan import service, photos
 from finished_good_pack_rfid_scan.errors import RfidError
 from finished_good_pack_rfid_scan.i18n import message
+from finished_good_pack_rfid_scan import start_metrics
 
 
 READ = {
@@ -67,14 +70,23 @@ def _input():
 @frappe.whitelist(allow_guest=True, methods=["GET", "POST"])
 def dispatch(operation=None):
     """Return one stable envelope inside Frappe's standard `message` wrapper."""
+    metrics = token = None
     try:
         operation = operation or frappe.request.args.get("operation") or frappe.form_dict.get("operation")
+        if operation == "start" and frappe.request.method == "POST":
+            metrics, token = start_metrics.begin()
         handlers = READ if frappe.request.method == "GET" else WRITE if frappe.request.method == "POST" else {}
         if operation not in handlers:
             raise RfidError("error.method", 405)
         data = _input()
         result = handlers[operation](data)
-        return {"success": True, "data": result, "message": message(SUCCESS[operation]) if operation in SUCCESS else ""}
+        envelope = {"success": True, "data": result, "message": message(SUCCESS[operation]) if operation in SUCCESS else ""}
+        if metrics:
+            started = time.perf_counter()
+            metrics.count("response_bytes_estimate", len(json.dumps(envelope, ensure_ascii=False, separators=(",", ":")).encode("utf-8")))
+            metrics.add("response_serialize_estimate_ms", start_metrics.elapsed(started))
+            metrics.count("succeeded", 1)
+        return envelope
     except RfidError as error:
         if frappe.request.method == "POST":
             frappe.db.rollback()
@@ -97,6 +109,13 @@ def dispatch(operation=None):
         frappe.local.response.http_status_code = 500
         return {"success": False, "data": None, "errorCode": "error.unexpected",
                 "message": message("error.unexpected")}
+    finally:
+        if metrics:
+            try:
+                start_metrics.log(metrics, frappe.logger("rfid_start"), message("diagnostic.start_metrics"))
+            except Exception:
+                pass
+            start_metrics.end(token)
 
 
 def _photo_response(action):

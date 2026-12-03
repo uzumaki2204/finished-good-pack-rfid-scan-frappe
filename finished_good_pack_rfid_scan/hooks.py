@@ -28,3 +28,4 @@ before_migrate = "finished_good_pack_rfid_scan.install.before_migrate"
 after_install = "finished_good_pack_rfid_scan.install.after_migrate"
 after_migrate = "finished_good_pack_rfid_scan.install.after_migrate"
 update_website_context = ["finished_good_pack_rfid_scan.web_page.update_website_context"]
+scheduler_events = {"hourly_long": ["finished_good_pack_rfid_scan.report_export.cleanup_expired"]}

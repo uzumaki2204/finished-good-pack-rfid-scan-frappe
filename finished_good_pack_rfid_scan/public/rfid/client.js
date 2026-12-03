@@ -13,6 +13,8 @@
   let scanQueue = Promise.resolve();
   let historyRequestId = 0;
   let scanMetrics = null, scanMetricFrame = null, manualScanScrollY = null;
+  let startTransportMetrics = null;
+  const nowMs = () => window.performance?.now?.() ?? Date.now();
   let scanFocusTimer = null, scanPointerActive = false;
   const SESSION_TABS = ['po', 'items', 'boxes'];
   const BOX_FILTERS = ['not-scanned', 'scanning', 'completed'];
@@ -104,6 +106,8 @@
     const path = `/api/method/finished_good_pack_rfid_scan.api.dispatch?operation=${encodeURIComponent(operation)}`;
     const url = method === 'GET' ? `${path}&${new URLSearchParams(Object.entries(data).filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, Array.isArray(v) ? JSON.stringify(v) : String(v)]))}` : path;
     let response;
+    const measuringStart = operation === 'start';
+    const fetchStarted = measuringStart ? nowMs() : 0;
     try {
       response = await fetch(url, {
         method, credentials: 'same-origin', cache: 'no-store',
@@ -114,7 +118,20 @@
       });
     } catch { throw { code: 'error.network' }; }
     let envelope;
-    try { envelope = (await response.json()).message; } catch { throw { code: 'error.network' }; }
+    try {
+      if (measuringStart) {
+        const receivedHeaders = nowMs();
+        const body = await response.text();
+        const receivedBody = nowMs();
+        envelope = JSON.parse(body).message;
+        startTransportMetrics = {
+          fetch_headers_ms: Math.round(receivedHeaders - fetchStarted),
+          receive_body_ms: Math.round(receivedBody - receivedHeaders),
+          parse_json_ms: Math.round(nowMs() - receivedBody),
+          response_chars: body.length,
+        };
+      } else envelope = (await response.json()).message;
+    } catch { throw { code: 'error.network' }; }
     if (!envelope?.success) throw { code: envelope?.errorCode || 'error.unexpected' };
     return envelope.data;
   };
@@ -814,6 +831,7 @@
       const preview = await api('preview_conflicts', { bookingIds });
       const confirmConflicts = preview.sessions.length > 0;
       if (confirmConflicts && !window.confirm(i18n.text('ui.confirm_conflict'))) return;
+      startTransportMetrics = null;
       const result = await api('start', { bookingIds, confirmConflicts }, 'POST');
       const session = result?.session;
       if (!session?.sessionId) throw { code: 'error.unexpected' };
@@ -822,11 +840,20 @@
       state.session = session;
       views('session-view');
       let cacheReady = true;
+      const storageStarted = nowMs();
       try {
         await store.put('sessions', session);
         await store.put('meta', session.sessionId, 'currentSession');
       } catch { cacheReady = false; }
+      const storageMs = Math.round(nowMs() - storageStarted);
+      const renderStarted = nowMs();
       const sessionRendered = await renderSession();
+      window.console?.info?.(i18n.text('diagnostic.start_metrics'), {
+        ...startTransportMetrics, storage_ms: storageMs,
+        render_ms: Math.round(nowMs() - renderStarted),
+        cartons: Number(session.plannedBoxCount || 0),
+        rfids: Number(session.plannedItemCount || 0),
+      });
       if (cacheReady && sessionRendered) clearNotice();
       else notice('error.offline_storage', 'warning');
     } catch (error) { explain(error); }
