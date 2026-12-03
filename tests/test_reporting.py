@@ -57,10 +57,12 @@ class ReportingTests(unittest.TestCase):
         self.db.sql.side_effect = [
             [types.SimpleNamespace(company="C1", device="D1", status="Completed")],
             [types.SimpleNamespace(booking_id="B1", orders='["PO1", "PO1"]')],
+            [types.SimpleNamespace(booking_id="B2", order_no="PO2"),
+             types.SimpleNamespace(booking_id="B1", order_no="PO1")],
         ]
         result = report.options()
-        self.assertEqual(result["bookings"], ["B1"])
-        self.assertEqual(result["orders"], ["PO1"])
+        self.assertEqual(result["bookings"], ["B1", "B2"])
+        self.assertEqual(result["orders"], ["PO1", "PO2"])
         self.assertEqual(result["statuses"], ["Completed"])
         calls = frappe.get_all.call_args_list
         self.assertEqual(calls[0].kwargs["filters"], {"name": ["in", ["C1"]]})
@@ -68,6 +70,7 @@ class ReportingTests(unittest.TestCase):
         for call in self.db.sql.call_args_list:
             self.assertIn("IN ('Active', 'Completed')", call.args[0])
             self.assertNotIn("session_started_at", call.args[0])
+        self.assertNotIn("JSON_MERGE_PRESERVE", self.db.sql.call_args_list[2].args[0])
 
     def test_empty_options_do_not_list_all_master_records(self):
         self.db.sql.return_value = []

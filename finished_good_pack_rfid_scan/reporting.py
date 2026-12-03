@@ -133,20 +133,24 @@ def options():
         FROM `tabRFID Scan Session` WHERE status IN ('Active', 'Completed')""", as_dict=True)
     company_ids = sorted({row.company for row in sessions if row.company})
     device_ids = sorted({row.device for row in sessions if row.device})
-    snapshots = frappe.db.sql(f"""SELECT DISTINCT b.booking_id, {stored_orders_sql('b.payload')} AS orders
+    snapshots = frappe.db.sql(f"""SELECT b.booking_id, {stored_orders_sql('b.payload')} AS orders
         FROM `tabRFID Booking Snapshot` b INNER JOIN `tabRFID Scan Session` s ON s.name=b.session
-        WHERE s.status IN ('Active', 'Completed')
-        UNION SELECT DISTINCT d.booking_id, JSON_ARRAY(d.order_no) AS orders
+        WHERE s.status IN ('Active', 'Completed')""", as_dict=True)
+    scans = frappe.db.sql("""SELECT DISTINCT d.booking_id, d.order_no
         FROM `tabRFID Scan Detail` d INNER JOIN `tabRFID Scan Session` s ON s.name=d.session
-        WHERE s.status IN ('Active', 'Completed') AND COALESCE(d.order_no, '') != ''""", as_dict=True)
+        WHERE s.status IN ('Active', 'Completed') AND d.order_no IS NOT NULL AND d.order_no != ''""", as_dict=True)
+    bookings = {row.booking_id for rows in (snapshots, scans) for row in rows if row.booking_id}
+    orders = {po for row in snapshots for po in stored_orders(row.orders)}
+    orders.update(str(row.order_no).strip() for row in scans
+                  if row.order_no is not None and str(row.order_no).strip())
     return {
         "companies": frappe.get_all("Company", filters={"name": ["in", company_ids]},
             fields=["name", "company_name"], order_by="company_name") if company_ids else [],
         "devices": frappe.get_all("Factory Device", filters={"name": ["in", device_ids]},
             fields=["name", "device_name", "company"], order_by="device_name") if device_ids else [],
         "statuses": sorted({row.status for row in sessions}),
-        "bookings": sorted({row.booking_id for row in snapshots if row.booking_id}),
-        "orders": sorted({po for row in snapshots for po in stored_orders(row.orders)}),
+        "bookings": sorted(bookings),
+        "orders": sorted(orders),
     }
 
 

@@ -38,6 +38,11 @@ def after_migrate():
     from finished_good_pack_rfid_scan.web_page import ensure_page
 
     ensure_page()
+    ensure_indexes()
+    frappe.clear_cache()
+
+
+def ensure_indexes():
     indexes = (
         ("RFID Scan Session", ["session_started_at", "name"], "fg_rfid_report_date"),
         ("RFID Scan Session", ["company", "status", "session_started_at"], "fg_rfid_session_scope"),
@@ -45,8 +50,11 @@ def after_migrate():
         ("RFID Booking Snapshot", ["session", "booking_id"], "fg_rfid_booking_scope"),
         ("RFID Scan Detail", ["company", "normalized_rfid"], "fg_rfid_duplicate_scope"),
         ("RFID Scan Detail", ["session", "scanned_at"], "fg_rfid_scan_session"),
+        ("RFID Scan Detail", ["device"], "fg_rfid_scan_device"),
+        ("RFID Scan Session", ["device"], "fg_rfid_session_device"),
+        ("RFID Session Photo", ["device"], "fg_rfid_photo_device"),
+        ("RFID Scan Detail", ["session", "booking_id", "order_no"], "fg_rfid_options_scan"),
     )
     for doctype, fields, index_name in indexes:
         if frappe.db.exists("DocType", doctype):
             frappe.db.add_index(doctype, fields, index_name)
-    frappe.clear_cache()
