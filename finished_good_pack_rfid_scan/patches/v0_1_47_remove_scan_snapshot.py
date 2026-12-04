@@ -15,7 +15,7 @@ def execute():
     for row in frappe.get_all("Property Setter", filters={"doc_type":table,"field_name":["in",["payload","storage_error"]]}, pluck="name"):
         frappe.delete_doc("Property Setter", row, ignore_permissions=True)
     frappe.clear_cache(doctype=table)
-    for name in ("RFID Scan Detail", "RFID Scan Session", "RFID Booking Snapshot", "RFID Session Photo", "RFID SOAP Account"):
+    for name in ("RFID Scan Detail", "RFID Scan Session", "RFID Booking Snapshot", "RFID Session Photo"):
         meta = frappe.get_meta(name)
         editable = [field.fieldname for field in meta.fields if not field.hidden]
         for row in frappe.get_all("Property Setter", filters={"doc_type":name,"field_name":["in",editable],"property":"read_only"}, pluck="name"):

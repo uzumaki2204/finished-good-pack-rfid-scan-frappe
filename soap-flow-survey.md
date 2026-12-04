@@ -13,45 +13,38 @@ Endpoint:
 
 Trang dịch vụ liệt kê 244 operation. WSDL có 245 operation. HelloWorld chỉ xuất hiện trong WSDL.
 
-Trước bản `0.1.71`, client SOAP trong app gọi 5 operation: UserLogin, QueryBookingDividPage, QueryBookingDetail, GetPackListByPage và GetPackDetailList. Từ `0.1.71`, nếu Company bật **RFID SQL Account**, app giữ hai operation đầu để lấy header và source `quantity`, sau đó đọc mapping pack/RFID qua SQL Server; SOAP đầy đủ vẫn là phương án khi chưa bật SQL. App dùng SOAP 1.1 và không gọi method ghi booking, container hoặc shipment.
+Trước bản `0.1.75`, app gọi năm operation SOAP để lấy booking, source carton, pack và RFID. Từ `0.1.75`, runtime app dùng SQL Server cho toàn bộ lookup/header/source carton/pack/RFID; không gọi SOAP và không fallback. **RFID SQL Account** là cấu hình bắt buộc theo Company. `soap.py` chỉ giữ import tương thích và chuyển sang `sql_source.py`.
 
-Mã client nằm trong [soap.py](finished_good_pack_rfid_scan/soap.py). Frappe gọi client khi bắt đầu phiên, nạp booking hoặc làm mới snapshot. [service.py](finished_good_pack_rfid_scan/service.py)
-
-## 2. Luồng SOAP thực tế của app RFID
+## 2. Luồng SQL hiện tại của app RFID
 
 ```mermaid
 flowchart LR
-    A["Tablet yêu cầu bắt đầu hoặc nạp booking"] --> B["Frappe gọi SOAP"]
-    B --> C["QueryBookingDividPage<br/>tìm booking"]
-    C --> D["QueryBookingDetail<br/>lấy carton được phân bổ và quantity"]
-    D --> E{"Company bật RFID SQL Account?"}
-    E -->|Có| F["Frappe đọc SQL<br/>mapping pack + RFID trong một truy vấn"]
-    E -->|Không| G["GetPackListByPage<br/>lấy carton theo DO và sample"]
-    G --> H["UserLogin + GetPackDetailList<br/>đọc RFID từng carton"]
-    F --> I["Ghép source carton với pack và chi tiết RFID"]
-    H --> I
-    I --> J["Tạo booking snapshot"]
-    J --> K["Lưu trong Frappe và cache"]
-    K --> L["Tablet quét theo snapshot qua API Frappe"]
+    A["Tablet gửi Booking ID"] --> B["Frappe kết nối SQL Server"]
+    B --> C["V_Booking + T_BOOKING<br/>tìm header/counts"]
+    C --> D["Booking/container tables<br/>lấy carton vật lý và source quantity"]
+    D --> E["V_Pack + V_PackDetail<br/>lấy mapping và RFID"]
+    E --> F["Tạo snapshot không đổi format"]
+    F --> G["Lưu trong Frappe"]
+    G --> H["Tablet quét qua API Frappe"]
 ```
 
-Thứ tự SOAP này được xác nhận trong nhánh SOAP fallback của mã. Client tìm booking bằng innerBookingId, dispBookingId hoặc BookingRequestNo. Nếu khớp nhiều bản ghi, client chọn bản có modifyTime mới nhất.
+Lookup tìm theo `InnerBookingId`, `DispBookingId` hoặc `BookingRequestNo`; nếu khớp nhiều dòng, chọn booking có `ModifyTime` mới nhất. Pack và RFID được đọc trong một truy vấn SQL có tham số; header và carton source được đọc từ cùng kết nối SQL.
 
-QueryBookingDividPage nhận mã tìm kiếm qua doNo. Client đặt containerShipStatus=99, isDel=0, IsChange=0 và ChangeFlag=false. Mỗi trang yêu cầu tối đa 10.000 bản ghi.
+Header query dùng `V_Booking` kết hợp `T_BOOKING`. Carton source theo liên kết vật lý `T_BOOKING_CONTAINER` → `T_CONTAINER` → `T_CONTAINER_PACK` → `T_PACK`; loại carton ảo và đã xóa. Các source fields sample/warehouse đến từ `T_PO_INFO` và `T_DO_INFO`.
 
-QueryBookingDetail nhận innerBookingId và trả danh sách PrePackingModel. Client dùng innerContainerId, orderNo, dONo, setCode, sampleCode, UsedpackNum, quantity, IsDel và IsVirtual.
+`quantity` được lấy từ `T_BOOKING_SUBDO_DETAIL.LoadQuantity`, ghép theo booking request, PO, DO và set. Giá trị thiếu hoặc không phải số nguyên làm yêu cầu thất bại. Đây là mapping cần đối chiếu parity với ERP cho booking `B26112600005` trước khi triển khai vận hành; không dùng `QtyPerSet` làm thay thế.
 
-GetPackListByPage tìm PackInfo theo DO và sampleCode, với IsDel=0. Client đối chiếu orderNo + DO + UsedpackNum trong PrePackingModel với orderNo + DO + DispPackNum trong PackInfo. Nếu sampleCode có ở cả hai nguồn, hai giá trị phải khớp. [plan.py](finished_good_pack_rfid_scan/plan.py)
+`V_Pack` supplies pack fields and `V_PackDetail` supplies RFID/SKU/color/size/metal-check values. App maps source cartons to packs by PO + DO + displayed pack number and validates `sampleCode` when both sides contain it. [plan.py](finished_good_pack_rfid_scan/plan.py)
 
-Client bỏ qua carton ảo, carton đã xóa và source không có UsedpackNum. Client từ chối booking nếu conActShipPackCnt không lớn hơn 0. Carton không ghép được và carton không có RFID được báo riêng.
+SQL login must have SELECT on all source objects. It may also have write permissions; the app query set contains only parameterized SELECT statements and never writes booking or scan data to SQL Server. Connection errors never switch to SOAP. The test action checks SELECT access and query shapes.
 
-Ở nhánh SOAP fallback, khi cần chi tiết RFID, client gọi UserLogin rồi GetPackDetailList cho từng carton cần tải. Response cung cấp RFID, SKUCode, ColorCode, SizeCode và cờ kiểm kim. Lượt nạp đầy đủ tải chi tiết cho toàn bộ carton.
+Frappe stores the booking snapshot and scan details. The tablet receives only the snapshot through the Frappe API and does not receive SQL connection details. Refresh performs a complete SQL read. It does not call SOAP `SavePack` or `CheckPackageWithContainer`. [service.py](finished_good_pack_rfid_scan/service.py)
 
-Ở nhánh SOAP fallback, refresh đọc lại booking, pre-pack detail và danh sách pack. Redis cache tránh tải lại chi tiết RFID nếu dữ liệu chưa đổi. Cache hết hạn sau 30 phút. Client yêu cầu kiểm tra đầy đủ khi cache thiếu, đã quá 10 phút, số lượng planned/actual vừa khớp lại hoặc caller yêu cầu full. Client chỉ ghi cache sau khi đọc SOAP hoàn tất.
+## 3. Luồng SOAP cũ và khảo sát dịch vụ
 
-Frappe lưu snapshot booking và scan detail riêng. Từ `0.1.71`, SQL tùy chọn thay thế SOAP `GetPackListByPage` và hàng nghìn SOAP `GetPackDetailList`; header/source vẫn qua SOAP để giữ đúng dữ liệu booking và `quantity`. Tablet chỉ nhận snapshot từ Frappe, không nhận thông tin kết nối SQL. Luồng hoàn thành không gọi SOAP SavePack hay CheckPackageWithContainer. [service.py](finished_good_pack_rfid_scan/service.py)
+The following operation descriptions document the SOAP service and the app flow before `0.1.75`; they are not runtime paths in the current app.
 
-## 3. Các nhóm luồng được mô tả trong SOAP
+## 4. Các nhóm luồng được mô tả trong SOAP
 
 Những luồng sau được nhóm từ tên và mô tả operation. WSDL không xác nhận thứ tự gọi giữa các method, ngoài luồng RFID ở trên.
 
@@ -65,7 +58,7 @@ Những luồng sau được nhóm từ tên và mô tả operation. WSDL không
 
 Service có cặp method Internal cho một số thao tác booking/container, warehouse và cảng. WSDL không giải thích quy tắc khác nhau giữa các cặp này.
 
-## 4. Hợp đồng SOAP và kiểu dữ liệu chính
+## 5. Hợp đồng SOAP và kiểu dữ liệu chính
 
 SOAP 1.1 dùng SOAPAction dạng http://tempuri.org/{Method}, Content-Type text/xml; charset=utf-8 và body có method trong namespace http://tempuri.org/. Client trong app gửi POST đến URL trong RFID SOAP Account. Client chuẩn hóa đường dẫn để kết thúc bằng /WebService.asmx.
 
@@ -80,7 +73,7 @@ Các model xuất hiện thường xuyên:
 
 ArrayOfX là danh sách kiểu X. Nhiều method trả boolean cùng các tham số ref trong response. WSDL có 353 trường ref. Chín method không có phần tử MethodResult: GetShiptoPort, GetWarehouse, GetPackingListConst, GetWarehouseByShipToPortCode, CheckPackageWithContainer, GetShiptoPortInternal, GetWarehouseByShipToPortCodeInternal, CheckPackageWithContainerRFID và CheckPackageDelete. Các method này trả dữ liệu qua response field.
 
-## 5. Ghi chú về tích hợp
+## 6. Ghi chú về tích hợp
 
 - WSDL mô tả operation và kiểu dữ liệu. Nó không mô tả kiểm tra quyền, transaction hoặc quy tắc lỗi nghiệp vụ phía server.
 - Endpoint được cung cấp dùng HTTP. UserLogin gửi thông tin đăng nhập trong SOAP body. Với môi trường production, bảo vệ đường truyền bằng TLS hoặc chỉ dùng trên mạng tin cậy.
@@ -88,7 +81,7 @@ ArrayOfX là danh sách kiểu X. Nhiều method trả boolean cùng các tham s
 - Các method Save, Delete, Update, Submit, Import, Insert, AddOrUpdate và một số method Check có thể làm thay đổi dữ liệu. Khảo sát này chỉ đọc WSDL, trang mô tả và mã client. Không gọi operation nghiệp vụ.
 - tests/test_soap.py có test parser và SOAP fault bằng response giả lập. Không chạy test hoặc gọi SOAP trực tiếp trong lần khảo sát này.
 
-## 6. Phân tích SQL Server `UNIQLO`
+## 7. Phân tích SQL Server `UNIQLO`
 
 ### 6.1 Phạm vi và cấu trúc
 
@@ -109,7 +102,7 @@ Database được tổ chức như hệ thống vận hành PO/DO, đóng gói R
 
 Một số bảng staging/import và bảng nhận kết quả shipment có 0 dòng trong snapshot. Điều này chỉ cho biết chúng đang rỗng tại thời điểm khảo sát; chưa đủ căn cứ kết luận chúng không còn được ứng dụng sử dụng.
 
-### 6.2 Các bảng chính và liên hệ với SOAP
+### 7.2 Các bảng chính và liên hệ với SOAP
 
 Ánh xạ dưới đây dựa trên tên/cột bảng, khóa và dependency khai báo trong SQL catalog. Đây là bằng chứng về cấu trúc phía database; nó không chứng minh từng SOAP method gọi trực tiếp đúng bảng đó, vì mã server ASMX không có trong workspace.
 
@@ -123,15 +116,15 @@ Một số bảng staging/import và bảng nhận kết quả shipment có 0 d�
 | Set và SKU detail | `T_SET_INFO` có khóa ghép `DONo` + `SetCode`; `T_SET_DETAIL` có khóa ghép `DONo` + `SetCode` + `SetDetailNo`. | `P_SaveSetPack`, `P_SetCartonNo` và các view set/detail dùng nhóm bảng này. |
 | Kiểm kim | `T_METALCHECK_DETAIL` có khóa `RFID` kiểu `varchar(32)`, cùng order/detail/SKU và trạng thái xóa. | `P_MetalCheckRFID` và `V_MetalCheckDetail` tham chiếu bảng này; phù hợp với nhóm SOAP kiểm kim. |
 
-Ở nhánh SOAP fallback, app đọc booking/pack/RFID qua năm SOAP operation và lưu snapshot trong Frappe. Từ `0.1.71`, Company bật **RFID SQL Account** dùng SQL Server cho pack/RFID; app chỉ thực thi câu `SELECT` có tham số và không gọi procedure ghi pack, kiểm kim hoặc xác nhận carton/container.
+Trước `0.1.75`, app đọc booking/pack/RFID qua năm SOAP operation và lưu snapshot trong Frappe. Từ `0.1.71`, Company bật **RFID SQL Account** dùng SQL Server cho pack/RFID; app chỉ thực thi câu `SELECT` có tham số và không gọi procedure ghi pack, kiểm kim hoặc xác nhận carton/container. Đây là lịch sử triển khai; runtime hiện tại chỉ dùng SQL.
 
-### 6.3 Đối chiếu từng luồng SOAP với bảng/cột SQL
+### 7.3 Đối chiếu luồng SOAP cũ với bảng/cột SQL
 
 Ngày mở rộng đối chiếu: 2026-12-04. Catalog SQL cho biết view/procedure nào tham chiếu object và cột nào; SOAP server ASMX không có trong workspace. Vì vậy, chỉ hai operation `CheckPackageWithContainer*` khớp trực tiếp tên và chữ ký procedure. Với các operation khác, phần dưới là **ánh xạ theo chức năng/model/view**, không phải bằng chứng ASMX gọi đúng object đó. Danh sách cột là các cột liên quan được tìm thấy, không phải toàn bộ cột của mỗi bảng.
 
-#### A. Luồng app RFID: nạp booking và đối chiếu pack
+#### A. Luồng app RFID trước 0.1.75: nạp booking và đối chiếu pack
 
-Đây là 5 SOAP operation app gọi thật. Cột SOAP đọc/ghi được xác nhận trong client; cột SQL là ánh xạ tốt nhất từ view/procedure và schema hiện có.
+Đây là 5 SOAP operation app từng gọi. Cột SOAP đọc/ghi được xác nhận trong client cũ; cột SQL là ánh xạ tốt nhất từ view/procedure và schema hiện có.
 
 | SOAP operation | Model/cột SOAP app dùng | Bảng/cột SQL tương ứng | Độ chắc chắn |
 | --- | --- | --- | --- |
@@ -222,7 +215,7 @@ SOAP liên quan gồm `UserLogin`, `ChangeUserPassword`, `GetUser*`, `SaveUser`,
 
 Schema và procedure xác nhận được các miền dữ liệu chính: booking/container, pack/RFID, PO/DO/set và metal check. Dependency phía SQL hỗ trợ mạnh cho ánh xạ SOAP theo chức năng, đặc biệt hai operation xác nhận carton vào container. Tuy vậy, liên kết giữa SOAP và database vẫn là ánh xạ theo hợp đồng WSDL cộng với dependency SQL; muốn chứng minh đầy đủ luồng runtime cần kiểm tra mã server ASMX hoặc log truy vấn được phép chia sẻ.
 
-## 7. Catalog 245 operation
+## 8. Catalog 245 operation
 
 Ký hiệu:
 - Tham số trong ngoặc là phần tử request và kiểu dữ liệu WSDL.

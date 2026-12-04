@@ -44,7 +44,8 @@
       "label": "SQL username",
       "fieldtype": "Data",
       "length": 128,
-      "reqd": 1
+      "reqd": 1,
+      "description": "The app reads RFID source objects from SQL Server and does not write booking or scan data back to SQL Server."
     },
     {
       "fieldname": "password",

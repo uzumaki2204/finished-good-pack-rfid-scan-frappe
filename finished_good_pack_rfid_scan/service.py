@@ -21,7 +21,7 @@ from finished_good_pack_rfid_scan.plan import (
     text,
     validate_scans,
 )
-from finished_good_pack_rfid_scan.soap import preload_booking
+from finished_good_pack_rfid_scan.sql_source import preload_booking
 from finished_good_pack_rfid_scan import scan_storage
 from finished_good_pack_rfid_scan import start_metrics
 
@@ -457,7 +457,7 @@ def refresh_delta(device_id, session_id, booking_id):
 
 
 def refresh_optimized(device_id, session_id, booking_id, mode="light", client_version=None):
-    from finished_good_pack_rfid_scan.soap import refresh_booking
+    from finished_good_pack_rfid_scan.sql_source import refresh_booking
 
     if mode not in ("light", "full"):
         raise RfidError("error.invalid_request")

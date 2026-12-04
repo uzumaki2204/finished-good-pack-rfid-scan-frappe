@@ -52,7 +52,7 @@ def _physical_key(row):
 
 
 def resolve_booking(company, booking, sources, packs, details_by_pack, market_lookup):
-    """Select only SOAP cartons whose physical pack number was retrieved."""
+    """Select only physical booking cartons whose pack number was retrieved."""
     booking_id = text(booking.get("innerBookingId"))
     if not booking_id:
         raise RfidError("error.plan_invalid")

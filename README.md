@@ -4,8 +4,8 @@ App độc lập cho quét RFID thành phẩm theo booking. Module **Finished Go
 
 ## Phạm vi dữ liệu
 
-- Header booking và số lượng nguồn vẫn được đọc từ SOAP bằng **RFID SOAP Account** theo Company. Từ bản `0.1.71`, khi bật **RFID SQL Account**, Frappe đọc mapping thùng và RFID từ SQL Server bằng một truy vấn; nếu chưa bật cấu hình SQL, app tiếp tục dùng luồng SOAP cũ.
-- Kết nối SQL chạy trên máy chủ Frappe, không chạy trên tablet. Mật khẩu SOAP và SQL được lưu trong trường Password của Frappe. Phiên mới, snapshot booking và scan detail vẫn được lưu trong database Frappe.
+- Từ bản `0.1.75`, Frappe đọc booking header, thùng được phân bổ, mapping pack và RFID trực tiếp từ SQL Server. App không gọi SOAP và không có SOAP fallback. **RFID SQL Account** là cấu hình nguồn dữ liệu bắt buộc theo Company.
+- Kết nối SQL chạy trên máy chủ Frappe, không chạy trên tablet. Mật khẩu SQL được lưu trong trường Password của Frappe. Phiên mới, snapshot booking và scan detail vẫn được lưu trong database Frappe. Migration `0.1.75` xóa DocType **RFID SOAP Account** cùng dữ liệu và thông tin xác thực đã lưu.
 - Thiết bị phải là **Factory Device** đã Approved, active và gán Company trong `factory_management`. ID Frappe của thiết bị được dùng trên tablet.
 - Trang web có thể lưu snapshot và scan chưa hoàn thành trong IndexedDB. Lần đầu mở tablet phải có mạng để tải shell, xác thực thiết bị và nạp booking. Cache của host .NET cũ không được dùng lại. Camera QR cần HTTPS hoặc localhost.
 
@@ -17,21 +17,21 @@ Branch: `version-16`.
 Yêu cầu: Frappe `>=16.53,<17`, `factory_management >=0.1.76,<0.2`.
 
 1. Thêm repository và branch vào **bench** trên Pilot, sau đó chọn **Install App** cho đúng **site** đang mở Desk. Chỉ có file trong `/assets/` nghĩa là mã đã có trên bench, chưa chứng minh app đã cài vào site.
-2. Chạy migration qua quy trình Pilot. `bench migrate` đồng bộ DocType, Module Def và chạy patch để tạo hoặc cập nhật HTML trang tablet; bản `0.1.10` thêm patch `v0_1_10_sync_session_tabs`. Không sửa trực tiếp trên máy chủ.
-3. Biểu tượng app hiện cho người dùng đã đăng nhập Desk. Gán vai trò **RFID Scan Manager** hoặc **RFID Scan Operator** để xem các DocType tương ứng; manager tạo **RFID SOAP Account** theo Company. Từ bản `0.1.71`, tạo thêm **RFID SQL Account** để bật SQL trực tiếp: nhập server/database/username/password. Login cần quyền `SELECT` trên các nguồn RFID; mã ứng dụng chỉ thực thi câu `SELECT` có tham số trên SQL Server.
+2. Chạy migration qua quy trình Pilot. `bench migrate` đồng bộ DocType, Module Def và chạy patch cập nhật HTML trang tablet; bản `0.1.75` xóa DocType SOAP cùng dữ liệu tài khoản đã lưu. Không sửa trực tiếp trên máy chủ.
+3. Biểu tượng app hiện cho người dùng đã đăng nhập Desk. Gán vai trò **RFID Scan Manager** hoặc **RFID Scan Operator** để xem các DocType tương ứng. Manager tạo **RFID SQL Account** theo Company, sau đó bấm **Actions → Test Connection**.
 4. Tạo và duyệt thiết bị trong **Factory Device**; mở trang tablet trên HTTPS, nhập hoặc quét ID thiết bị Frappe.
 5. Nghiệm thu: chọn nhiều booking → xem xung đột → tạo phiên → scan RFID (có thể offline) → kết nối lại → hoàn thành → xem lịch sử.
 
-Không đưa thông tin đăng nhập SOAP, SQL hoặc SSH vào GitHub, OpenAPI hay Postman collection. Dữ liệu phiên .NET trước đây tiếp tục xem trên ứng dụng cũ.
+Không đưa thông tin đăng nhập SQL hoặc SSH vào GitHub, OpenAPI hay Postman collection. Dữ liệu phiên .NET trước đây tiếp tục xem trên ứng dụng cũ.
 
-### SQL Server trực tiếp (0.1.71–0.1.73)
+### SQL Server trực tiếp (0.1.75)
 
-- Frappe đọc booking header và các trường source `quantity` qua hai SOAP operation hiện có; SQL Server cung cấp danh sách thùng vật lý, mapping và RFID qua `T_BOOKING` → `T_BOOKING_CONTAINER` → `T_CONTAINER` → `T_CONTAINER_PACK` → `T_PACK`, kết hợp `V_Pack` và `V_PackDetail`.
-- Login SQL được cấu hình theo Company trong **RFID SQL Account**. Khi `enabled=1`, SQL là nguồn chính cho pack/RFID; lỗi SQL sẽ báo lỗi và không tự chuyển sang SOAP. Tắt cấu hình SQL để quay lại SOAP cũ.
+- Các câu SQL có tham số đọc header từ `V_Booking`, thùng được phân bổ từ `T_BOOKING_CONTAINER`/`T_CONTAINER`/`T_CONTAINER_PACK`, source field từ `T_DO_INFO`/`T_PO_INFO`/`T_BOOKING_SUBDO_DETAIL`, và pack/RFID từ `T_PACK`, `V_Pack`, `V_PackDetail`. Header, source carton và pack/RFID được đọc trên cùng kết nối SQL trong lúc tạo snapshot.
+- `quantity` hiện ánh xạ từ `T_BOOKING_SUBDO_DETAIL.LoadQuantity`, ghép theo BookingRequestNo, PO, DO và SetCode. Giá trị thiếu hoặc không phải số nguyên làm yêu cầu thất bại; app không đổi sang `QtyPerSet` hoặc mặc định 0. Cần nghiệm thu parity field này với nguồn ERP cho booking `B26112600005` trước khi triển khai lên site vận hành.
+- **RFID SQL Account** là cấu hình bắt buộc. SQL lỗi, thiếu cấu hình hoặc sai quyền sẽ báo lỗi và không tự chuyển sang SOAP.
 - Cài dependency Python `pyodbc>=5.3,<6` cùng app và cài Microsoft ODBC Driver 17 hoặc 18 trên **máy chủ Frappe**. Với Linux, cài package driver theo hướng dẫn [Microsoft](https://learn.microsoft.com/en-us/sql/connect/odbc/linux/installing-the-microsoft-odbc-driver-for-sql-server-on-linux). Máy chủ Frappe cũng cần network route tới SQL Server.
-- Cấp login quyền `SELECT` trên các bảng/views nguồn. Kết nối bật `ApplicationIntent=ReadOnly` và `Encrypt=yes`; không bỏ qua kiểm tra chứng thư mặc định. Luồng trong app chỉ thực thi truy vấn đọc.
-- Từ bản `0.1.72`, trên form **RFID SQL Account**, bấm **Actions → Test Connection** trước khi Save. Nút kiểm tra các trường chưa lưu, quyền đọc và schema truy vấn; mật khẩu chỉ được gửi bằng POST để kiểm tra, không lưu trong thao tác này.
-- Từ bản `0.1.73`, account không bị từ chối chỉ vì có quyền ghi; luồng SQL của app chỉ gửi `SELECT`.
+- Cấp login quyền `SELECT` trên các bảng/views nguồn. Login vẫn có thể có quyền ghi; app chỉ thực thi `SELECT` có tham số và không ghi booking hoặc lượt quét ngược về SQL Server. Kết nối bật `Encrypt=yes`; không bỏ qua kiểm tra chứng thư mặc định.
+- Trên form **RFID SQL Account**, bấm **Actions → Test Connection** trước khi Save. Nút kiểm tra các trường chưa lưu, quyền SELECT và schema của cả ba câu truy vấn; mật khẩu chỉ được gửi bằng POST để kiểm tra, không lưu trong thao tác này.
 
 Nếu Desk chưa hiện biểu tượng, kiểm tra **Installed Apps** của đúng site trong Pilot. App phải có tên `finished_good_pack_rfid_scan` và trang `/finished-good-pack-rfid-scan` phải mở được. Nếu API báo `App finished_good_pack_rfid_scan is not installed`, hãy dùng bước **Install App** trên site; thao tác **Update App** trên bench chưa đủ.
 
@@ -49,7 +49,7 @@ Bản `0.1.11` thêm nút **Hoàn thành** và **Xóa phiên** trên từng th�
 
 Bản `0.1.12` gộp tab **Mã hàng** theo booking, PO và mã hàng để hiển thị số RFID đã quét/tổng. Nút **Chi tiết** mở số lượng theo thị trường, màu và size bằng hộp thoại dùng style Desk mặc định. Patch `v0_1_12_sync_item_details` cập nhật Web Page đã lưu khi Pilot migrate.
 
-Bản `0.1.13` hiển thị mã hàng bằng `SampleCode` như RFID cũ, và đặt **Đã scan**, **Rà kim**, **Thùng hoàn thành/kế hoạch** trong ba thẻ đầu phiên. Tab PO cũng tính số thùng hoàn thành thay cho số item đã scan. Khi số thùng trong SOAP thấp hơn kế hoạch booking, mẫu chỉ có một mã hàng và cùng `QtyPerSet` sẽ hiển thị số item kế hoạch ước tính; cảnh báo và chi tiết vẫn phân biệt phần chưa có RFID. Patch `v0_1_13_sync_session_metrics` cập nhật Web Page đã lưu khi Pilot migrate.
+Bản `0.1.13` hiển thị mã hàng bằng `SampleCode` như RFID cũ, và đặt **Đã scan**, **Rà kim**, **Thùng hoàn thành/kế hoạch** trong ba thẻ đầu phiên. Tab PO cũng tính số thùng hoàn thành thay cho số item đã scan. Khi số thùng nguồn thấp hơn kế hoạch booking, mẫu chỉ có một mã hàng và cùng `QtyPerSet` sẽ hiển thị số item kế hoạch ước tính; cảnh báo và chi tiết vẫn phân biệt phần chưa có RFID. Patch `v0_1_13_sync_session_metrics` cập nhật Web Page đã lưu khi Pilot migrate.
 
 Bản `0.1.14` giữ bốn tab phiên trên cùng một hàng ở điện thoại, giảm khoảng cách ngang giữa các tab và bỏ Booking ID cùng nút Trang chủ khỏi phần đầu thẻ chỉ số. Nút Trang chủ dạng icon nằm trên header cạnh Wi-Fi và cài đặt thiết bị, chỉ hiện khi đang xem phiên. Patch `v0_1_14_sync_session_navigation` cập nhật Web Page đã lưu khi Pilot migrate.
 
@@ -83,7 +83,7 @@ python -m compileall -q finished_good_pack_rfid_scan tests
 node --check finished_good_pack_rfid_scan/public/rfid/client.js
 ```
 
-Chưa thể kiểm thử SOAP thực, Pilot migration, HTTPS/camera và luồng tablet trên site Frappe trong repo cục bộ. Trước khi vận hành, chạy thử trên site pilot với tài khoản SOAP và thiết bị thử nghiệm của từng Company.
+Chưa thể kiểm tra SQL parity trên dữ liệu ERP, chạy Pilot migration, HTTPS/camera hoặc luồng tablet trên site Frappe trong repo cục bộ. Trước khi vận hành, đối chiếu booking `B26112600005` và thử trên site Pilot bằng login SQL có quyền SELECT cùng thiết bị thử nghiệm.
 
 Bản `0.1.22` cập nhật giao diện theo RFID Scan: khung 480px, thẻ thống kê gradient, danh sách PO dạng thẻ, giao diện sáng/tối, thanh quét cố định với tạm dừng/tiếp tục, Trang chủ, Làm mới booking và Hoàn thành. Giữ ba tab hiện tại. Patch cập nhật Web Page khi migrate; service worker v17 nạp CSS và client mới.
 

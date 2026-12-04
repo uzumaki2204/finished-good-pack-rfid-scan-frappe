@@ -119,7 +119,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/FrappeResponse' }
         '502':
-          description: SOAP source unavailable or invalid.
+          description: SQL Server source unavailable, invalid or missing SELECT access.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/FrappeResponse' }

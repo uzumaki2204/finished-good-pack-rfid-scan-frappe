@@ -16,14 +16,77 @@ from finished_good_pack_rfid_scan import start_metrics
 DRIVERS = {"ODBC Driver 18 for SQL Server", "ODBC Driver 17 for SQL Server"}
 READ_OBJECTS = (
     "dbo.T_BOOKING",
+    "dbo.V_Booking",
     "dbo.T_BOOKING_CONTAINER",
     "dbo.T_CONTAINER",
+    "dbo.T_BOOKING_SUBDO_DETAIL",
+    "dbo.T_DO_INFO",
+    "dbo.T_PO_INFO",
     "dbo.T_CONTAINER_PACK",
     "dbo.T_PACK",
-    "dbo.T_PACK_DETAIL",
     "dbo.V_Pack",
     "dbo.V_PackDetail",
 )
+
+BOOKING_HEADER_QUERY = """
+SELECT DISTINCT
+    vb.InnerBookingId AS innerBookingId,
+    vb.DispBookingId AS dispBookingId,
+    vb.BookingRequestNo AS bookingRequestNo,
+    vb.ConPreShipPackCnt AS conPreShipPackCnt,
+    vb.ConActShipPackCnt AS conActShipPackCnt,
+    b.ModifyTime AS modifyTime
+FROM dbo.V_Booking AS vb
+INNER JOIN dbo.T_BOOKING AS b
+    ON b.InnerBookingId = vb.InnerBookingId
+WHERE b.IsDel = 0
+  AND (vb.InnerBookingId = ? OR vb.DispBookingId = ? OR vb.BookingRequestNo = ?)
+"""
+
+BOOKING_SOURCES_QUERY = """
+SELECT DISTINCT
+    c.InnerContainerId AS innerContainerId,
+    c.DispContainerId AS dispContainerId,
+    vp.OrderNo AS orderNo,
+    vp.DONo AS doNo,
+    vp.SetCode AS setCode,
+    COALESCE(po.SampleCode, vp.SampleCode) AS sampleCode,
+    vp.DispPackNum AS usedPackNum,
+    bsd.LoadQuantity AS quantity,
+    COALESCE(di.Warehouse, vp.Warehouse) AS warehouse,
+    bc.IsDel AS sourceIsDel,
+    bc.IsVirtual AS isVirtual
+FROM dbo.T_BOOKING AS b
+INNER JOIN dbo.T_BOOKING_CONTAINER AS bc
+    ON bc.InnerBookingId = b.InnerBookingId
+   AND bc.IsDel = 0
+   AND bc.IsVirtual = 0
+INNER JOIN dbo.T_CONTAINER AS c
+    ON c.InnerContainerId = bc.InnerContainerId
+   AND c.IsDel = 0
+INNER JOIN dbo.T_CONTAINER_PACK AS cp
+    ON cp.InnerContainerId = c.InnerContainerId
+   AND cp.IsDel = 0
+INNER JOIN dbo.T_PACK AS p
+    ON p.InnerPackNum = cp.InnerPackNum
+   AND p.IsDel = 0
+INNER JOIN dbo.V_Pack AS vp
+    ON vp.InnerPackNum = p.InnerPackNum
+LEFT JOIN dbo.T_DO_INFO AS di
+    ON di.DONo = vp.DONo
+   AND di.OrderNo = vp.OrderNo
+   AND di.IsDel = 0
+LEFT JOIN dbo.T_PO_INFO AS po
+    ON po.OrderNo = vp.OrderNo
+   AND po.IsDel = 0
+LEFT JOIN dbo.T_BOOKING_SUBDO_DETAIL AS bsd
+    ON bsd.BookingRequestNo = b.BookingRequestNo
+   AND bsd.PONo = vp.OrderNo
+   AND bsd.DONo = vp.DONo
+   AND bsd.SetCode = vp.SetCode
+WHERE b.InnerBookingId = ?
+  AND b.IsDel = 0
+"""
 
 BOOKING_QUERY = """
 SELECT DISTINCT
@@ -108,18 +171,23 @@ def _connection_string(account, password):
         f"PWD={_odbc_value(password)}",
         "Encrypt=yes",
         f"TrustServerCertificate={trust_certificate}",
-        "ApplicationIntent=ReadOnly",
     ))
 
 
 def _assert_source_read_access(cursor):
-    for object_name in READ_OBJECTS:
-        cursor.execute("""
-            SELECT HAS_PERMS_BY_NAME(?, N'OBJECT', N'SELECT')
-        """, (object_name,))
-        permissions = cursor.fetchone()
-        if not permissions or permissions[0] != 1:
+    values = ",".join("(?)" for _ in READ_OBJECTS)
+    cursor.execute(f"""
+        SELECT
+            source_object.object_name,
+            HAS_PERMS_BY_NAME(source_object.object_name, N'OBJECT', N'SELECT')
+        FROM (VALUES {values}) AS source_object(object_name)
+    """, READ_OBJECTS)
+    permissions_by_object = cursor.fetchall()
+    for permission_row in permissions_by_object:
+        if permission_row[1] != 1:
             raise RfidError("error.sql_select_required", 403)
+    if len(permissions_by_object) != len(READ_OBJECTS):
+        raise RfidError("error.sql_select_required", 403)
 
 
 def _connect(account, password):
@@ -173,6 +241,10 @@ def test_connection(server, database, username, password="", driver="ODBC Driver
         cursor = connection.cursor()
         _assert_source_read_access(cursor)
         probe_booking_id = "__rfid_sql_connection_test__" + uuid.uuid4().hex
+        cursor.execute(BOOKING_HEADER_QUERY, (probe_booking_id,) * 3)
+        cursor.fetchone()
+        cursor.execute(BOOKING_SOURCES_QUERY, probe_booking_id)
+        cursor.fetchone()
         cursor.execute(BOOKING_QUERY, probe_booking_id)
         cursor.fetchone()
     except RfidError as error:
@@ -186,27 +258,102 @@ def test_connection(server, database, username, password="", driver="ODBC Driver
     return {"success": True, "message": message("success.sql_connection_test")}
 
 
-def load_booking(company, booking, sources, market_lookup, configured=None):
-    """Fetch physical booking cartons and RFID rows in one parameterized query."""
+def _row_dict(cursor, row):
+    return dict(zip((column[0] for column in cursor.description), row))
+
+
+def _as_int(value):
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _market(code):
+    if not code:
+        return None
+    return frappe.db.get_value("Market", {"code": code, "is_active": 1}, ["name", "name_en"], as_dict=True)
+
+
+def load_booking(company, booking_id, market_lookup=None, configured=None):
+    """Load booking header, assigned cartons and RFID details directly from SQL Server."""
     configured = configured or enabled_account(company)
     if not configured:
         raise RfidError("error.sql_account_missing")
+    normalized_id = _clean(booking_id)
+    if not normalized_id:
+        raise RfidError("error.bookings_required")
     account, password = configured
+    market_lookup = market_lookup or _market
     metrics = start_metrics.current()
     started = time.perf_counter() if metrics else None
     connection = _connect(account, password)
     if metrics:
         metrics.add("sql_connect_ms", start_metrics.elapsed(started))
 
+    started = time.perf_counter() if metrics else None
     packs = {}
     details = {}
-    started = time.perf_counter() if metrics else None
     try:
         cursor = connection.cursor()
         _assert_source_read_access(cursor)
+
+        cursor.execute(BOOKING_HEADER_QUERY, (normalized_id,) * 3)
+        header_rows = [_row_dict(cursor, row) for row in cursor.fetchall()]
+        matching = [row for row in header_rows if normalized_id.casefold() in {
+            _clean(row.get("innerBookingId")).casefold(),
+            _clean(row.get("dispBookingId")).casefold(),
+            _clean(row.get("bookingRequestNo")).casefold(),
+        }]
+        if not matching:
+            raise RfidError("error.booking_missing", booking_id=normalized_id)
+        booking_row = max(matching, key=lambda row: str(row.get("modifyTime") or ""))
+        booking = {
+            "innerBookingId": _clean(booking_row.get("innerBookingId")),
+            "dispBookingId": _clean(booking_row.get("dispBookingId")),
+            "bookingRequestNo": _clean(booking_row.get("bookingRequestNo")),
+            "conPreShipPackCnt": _as_int(booking_row.get("conPreShipPackCnt")),
+            "conActShipPackCnt": _as_int(booking_row.get("conActShipPackCnt")),
+            "modifyTime": booking_row.get("modifyTime"),
+        }
+        if not booking["innerBookingId"]:
+            raise RfidError("error.plan_invalid")
+        if booking["conActShipPackCnt"] <= 0:
+            raise RfidError("error.booking_unready", booking_id=normalized_id)
+
+        cursor.execute(BOOKING_SOURCES_QUERY, booking["innerBookingId"])
+        source_rows = [_row_dict(cursor, row) for row in cursor.fetchall()]
+        sources_by_carton = {}
+        for source in source_rows:
+            source["innerContainerId"] = _clean(source.get("innerContainerId"))
+            source["dispContainerId"] = _clean(source.get("dispContainerId"))
+            source["orderNo"] = _clean(source.get("orderNo"))
+            source["doNo"] = _clean(source.get("doNo"))
+            source["setCode"] = _clean(source.get("setCode"))
+            source["sampleCode"] = _clean(source.get("sampleCode"))
+            source["usedPackNum"] = _clean(source.get("usedPackNum"))
+            source["warehouse"] = _clean(source.get("warehouse"))
+            source["sourceIsDel"] = _as_int(source.get("sourceIsDel"))
+            source["isVirtual"] = bool(source.get("isVirtual"))
+            if source.get("quantity") is None:
+                raise RfidError("error.sql_source_quantity_missing", 502)
+            try:
+                source["quantity"] = int(float(source["quantity"]))
+            except (TypeError, ValueError, OverflowError):
+                raise RfidError("error.sql_source_quantity_invalid", 502) from None
+            carton_key = (
+                source["orderNo"].casefold(), source["doNo"].casefold(),
+                source["usedPackNum"].casefold(),
+            )
+            prior = sources_by_carton.get(carton_key)
+            if prior and prior["quantity"] != source["quantity"]:
+                raise RfidError("error.sql_source_quantity_ambiguous", 502)
+            sources_by_carton.setdefault(carton_key, source)
+        sources = list(sources_by_carton.values())
+
         cursor.execute(BOOKING_QUERY, booking["innerBookingId"])
         for row in cursor.fetchall():
-            value = dict(zip((column[0] for column in cursor.description), row))
+            value = _row_dict(cursor, row)
             pack_id = _clean(value.get("innerPackNum"))
             if not pack_id:
                 continue
@@ -264,3 +411,13 @@ def load_booking(company, booking, sources, market_lookup, configured=None):
         "detailCalls": 0,
         "source": "sql_server",
     }
+
+
+def preload_booking(company, booking_id):
+    return refresh_booking(company, booking_id, full=True)[0]
+
+
+def refresh_booking(company, booking_id, full=False, previous=None):
+    """Refresh a booking from SQL; every refresh reads a complete SQL snapshot."""
+    del full, previous
+    return load_booking(company, booking_id)
