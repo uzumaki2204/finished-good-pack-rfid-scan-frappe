@@ -136,11 +136,18 @@ def _connect(account, password):
         raise RfidError("error.sql_connection", 502) from None
 
 
-def test_connection(server, database, username, password, driver="ODBC Driver 18 for SQL Server",
-                    trust_server_certificate=0):
-    """Test unsaved SQL credentials and source permissions without saving them."""
-    if not (frappe.has_permission("RFID SQL Account", "create")
-            or frappe.has_permission("RFID SQL Account", "write")):
+def test_connection(server, database, username, password="", driver="ODBC Driver 18 for SQL Server",
+                    trust_server_certificate=0, name=""):
+    """Test SQL credentials and source permissions without saving them."""
+    if not isinstance(password, str):
+        password = ""
+    if name:
+        saved_account = frappe.get_doc("RFID SQL Account", name)
+        saved_account.check_permission("write")
+        if not password.strip():
+            password = saved_account.get_password("password", raise_exception=False) or ""
+    elif not (frappe.has_permission("RFID SQL Account", "create")
+              or frappe.has_permission("RFID SQL Account", "write")):
         frappe.throw(message("error.sql_test_forbidden"), frappe.PermissionError)
 
     required = (server, database, username, password)
