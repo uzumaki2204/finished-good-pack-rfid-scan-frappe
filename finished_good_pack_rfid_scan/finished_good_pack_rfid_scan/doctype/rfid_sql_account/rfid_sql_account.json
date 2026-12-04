@@ -41,7 +41,7 @@
     },
     {
       "fieldname": "username",
-      "label": "Read-only SQL username",
+      "label": "SQL username",
       "fieldtype": "Data",
       "length": 128,
       "reqd": 1

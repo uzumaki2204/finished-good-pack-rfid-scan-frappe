@@ -123,7 +123,7 @@ Một số bảng staging/import và bảng nhận kết quả shipment có 0 d�
 | Set và SKU detail | `T_SET_INFO` có khóa ghép `DONo` + `SetCode`; `T_SET_DETAIL` có khóa ghép `DONo` + `SetCode` + `SetDetailNo`. | `P_SaveSetPack`, `P_SetCartonNo` và các view set/detail dùng nhóm bảng này. |
 | Kiểm kim | `T_METALCHECK_DETAIL` có khóa `RFID` kiểu `varchar(32)`, cùng order/detail/SKU và trạng thái xóa. | `P_MetalCheckRFID` và `V_MetalCheckDetail` tham chiếu bảng này; phù hợp với nhóm SOAP kiểm kim. |
 
-Ở phía Frappe, app chỉ đọc booking/pack/RFID qua 5 SOAP operation được nêu ở mục 1–2 và lưu snapshot riêng. Các stored procedure ghi pack, kiểm kim hoặc xác nhận carton/container là dấu hiệu hệ thống SQL còn phục vụ những client khác, nhưng không được app RFID này gọi trong luồng đã rà soát.
+Ở nhánh SOAP fallback, app đọc booking/pack/RFID qua năm SOAP operation và lưu snapshot trong Frappe. Từ `0.1.71`, Company bật **RFID SQL Account** dùng SQL Server cho pack/RFID; app chỉ thực thi câu `SELECT` có tham số và không gọi procedure ghi pack, kiểm kim hoặc xác nhận carton/container.
 
 ### 6.3 Đối chiếu từng luồng SOAP với bảng/cột SQL
 

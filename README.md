@@ -18,19 +18,20 @@ Yêu cầu: Frappe `>=16.53,<17`, `factory_management >=0.1.76,<0.2`.
 
 1. Thêm repository và branch vào **bench** trên Pilot, sau đó chọn **Install App** cho đúng **site** đang mở Desk. Chỉ có file trong `/assets/` nghĩa là mã đã có trên bench, chưa chứng minh app đã cài vào site.
 2. Chạy migration qua quy trình Pilot. `bench migrate` đồng bộ DocType, Module Def và chạy patch để tạo hoặc cập nhật HTML trang tablet; bản `0.1.10` thêm patch `v0_1_10_sync_session_tabs`. Không sửa trực tiếp trên máy chủ.
-3. Biểu tượng app hiện cho người dùng đã đăng nhập Desk. Gán vai trò **RFID Scan Manager** hoặc **RFID Scan Operator** để xem các DocType tương ứng; manager tạo **RFID SOAP Account** theo Company. Từ bản `0.1.71`, tạo thêm **RFID SQL Account** để bật SQL trực tiếp: nhập server/database/username/password. Dùng login chỉ đọc; app từ chối `sysadmin`, `db_owner`, `db_datawriter`, `db_ddladmin` và quyền ghi trên các bảng/views nguồn.
+3. Biểu tượng app hiện cho người dùng đã đăng nhập Desk. Gán vai trò **RFID Scan Manager** hoặc **RFID Scan Operator** để xem các DocType tương ứng; manager tạo **RFID SOAP Account** theo Company. Từ bản `0.1.71`, tạo thêm **RFID SQL Account** để bật SQL trực tiếp: nhập server/database/username/password. Login cần quyền `SELECT` trên các nguồn RFID; mã ứng dụng chỉ thực thi câu `SELECT` có tham số trên SQL Server.
 4. Tạo và duyệt thiết bị trong **Factory Device**; mở trang tablet trên HTTPS, nhập hoặc quét ID thiết bị Frappe.
 5. Nghiệm thu: chọn nhiều booking → xem xung đột → tạo phiên → scan RFID (có thể offline) → kết nối lại → hoàn thành → xem lịch sử.
 
 Không đưa thông tin đăng nhập SOAP, SQL hoặc SSH vào GitHub, OpenAPI hay Postman collection. Dữ liệu phiên .NET trước đây tiếp tục xem trên ứng dụng cũ.
 
-### SQL Server trực tiếp (0.1.71)
+### SQL Server trực tiếp (0.1.71–0.1.73)
 
 - Frappe đọc booking header và các trường source `quantity` qua hai SOAP operation hiện có; SQL Server cung cấp danh sách thùng vật lý, mapping và RFID qua `T_BOOKING` → `T_BOOKING_CONTAINER` → `T_CONTAINER` → `T_CONTAINER_PACK` → `T_PACK`, kết hợp `V_Pack` và `V_PackDetail`.
 - Login SQL được cấu hình theo Company trong **RFID SQL Account**. Khi `enabled=1`, SQL là nguồn chính cho pack/RFID; lỗi SQL sẽ báo lỗi và không tự chuyển sang SOAP. Tắt cấu hình SQL để quay lại SOAP cũ.
 - Cài dependency Python `pyodbc>=5.3,<6` cùng app và cài Microsoft ODBC Driver 17 hoặc 18 trên **máy chủ Frappe**. Với Linux, cài package driver theo hướng dẫn [Microsoft](https://learn.microsoft.com/en-us/sql/connect/odbc/linux/installing-the-microsoft-odbc-driver-for-sql-server-on-linux). Máy chủ Frappe cũng cần network route tới SQL Server.
-- Cấp login chuyên dụng quyền `SELECT` trên các bảng/views nguồn, không cấp quyền ghi hoặc role quản trị. Kết nối bật `ApplicationIntent=ReadOnly` và `Encrypt=yes`; không bỏ qua kiểm tra chứng thư mặc định.
-- Từ bản `0.1.72`, trên form **RFID SQL Account**, bấm **Actions → Test Connection** trước khi Save. Nút kiểm tra các trường chưa lưu, quyền đọc/ghi và schema truy vấn; mật khẩu chỉ được gửi bằng POST để kiểm tra, không lưu trong thao tác này.
+- Cấp login quyền `SELECT` trên các bảng/views nguồn. Kết nối bật `ApplicationIntent=ReadOnly` và `Encrypt=yes`; không bỏ qua kiểm tra chứng thư mặc định. Luồng trong app chỉ thực thi truy vấn đọc.
+- Từ bản `0.1.72`, trên form **RFID SQL Account**, bấm **Actions → Test Connection** trước khi Save. Nút kiểm tra các trường chưa lưu, quyền đọc và schema truy vấn; mật khẩu chỉ được gửi bằng POST để kiểm tra, không lưu trong thao tác này.
+- Từ bản `0.1.73`, account không bị từ chối chỉ vì có quyền ghi; luồng SQL của app chỉ gửi `SELECT`.
 
 Nếu Desk chưa hiện biểu tượng, kiểm tra **Installed Apps** của đúng site trong Pilot. App phải có tên `finished_good_pack_rfid_scan` và trang `/finished-good-pack-rfid-scan` phải mở được. Nếu API báo `App finished_good_pack_rfid_scan is not installed`, hãy dùng bước **Install App** trên site; thao tác **Update App** trên bench chưa đủ.
 

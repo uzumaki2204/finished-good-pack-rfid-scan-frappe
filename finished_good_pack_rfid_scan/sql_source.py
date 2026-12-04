@@ -112,30 +112,14 @@ def _connection_string(account, password):
     ))
 
 
-def _assert_read_only(cursor):
-    cursor.execute("""
-        SELECT IS_SRVROLEMEMBER(N'sysadmin'),
-               IS_MEMBER(N'db_owner'),
-               IS_MEMBER(N'db_datawriter'),
-               IS_MEMBER(N'db_ddladmin')
-    """)
-    roles = cursor.fetchone()
-    if not roles or any(value == 1 for value in roles):
-        raise RfidError("error.sql_read_only_required", 403)
-
+def _assert_source_read_access(cursor):
     for object_name in READ_OBJECTS:
         cursor.execute("""
-            SELECT HAS_PERMS_BY_NAME(?, N'OBJECT', N'SELECT'),
-                   HAS_PERMS_BY_NAME(?, N'OBJECT', N'INSERT'),
-                   HAS_PERMS_BY_NAME(?, N'OBJECT', N'UPDATE'),
-                   HAS_PERMS_BY_NAME(?, N'OBJECT', N'DELETE'),
-                   HAS_PERMS_BY_NAME(?, N'OBJECT', N'ALTER'),
-                   HAS_PERMS_BY_NAME(?, N'OBJECT', N'CONTROL')
-        """, (object_name,) * 6)
+            SELECT HAS_PERMS_BY_NAME(?, N'OBJECT', N'SELECT')
+        """, (object_name,))
         permissions = cursor.fetchone()
-        if (not permissions or permissions[0] != 1
-                or any(value == 1 for value in permissions[1:])):
-            raise RfidError("error.sql_read_only_required", 403)
+        if not permissions or permissions[0] != 1:
+            raise RfidError("error.sql_select_required", 403)
 
 
 def _connect(account, password):
@@ -180,7 +164,7 @@ def test_connection(server, database, username, password, driver="ODBC Driver 18
     try:
         connection = _connect(account, password)
         cursor = connection.cursor()
-        _assert_read_only(cursor)
+        _assert_source_read_access(cursor)
         probe_booking_id = "__rfid_sql_connection_test__" + uuid.uuid4().hex
         cursor.execute(BOOKING_QUERY, probe_booking_id)
         cursor.fetchone()
@@ -212,7 +196,7 @@ def load_booking(company, booking, sources, market_lookup, configured=None):
     started = time.perf_counter() if metrics else None
     try:
         cursor = connection.cursor()
-        _assert_read_only(cursor)
+        _assert_source_read_access(cursor)
         cursor.execute(BOOKING_QUERY, booking["innerBookingId"])
         for row in cursor.fetchall():
             value = dict(zip((column[0] for column in cursor.description), row))

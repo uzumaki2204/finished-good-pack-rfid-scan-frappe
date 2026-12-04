@@ -3,7 +3,7 @@
 "RFID SQL Account","Tài khoản SQL Server RFID"
 "SQL Server","SQL Server"
 "Database","Cơ sở dữ liệu"
-"Read-only SQL username","Tên đăng nhập SQL chỉ đọc"
+"SQL username","Tên đăng nhập SQL"
 "ODBC Driver","ODBC Driver"
 "Trust Server Certificate","Tin cậy chứng thư máy chủ"
 "Test Connection","Kiểm tra kết nối"
