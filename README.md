@@ -4,8 +4,8 @@ App độc lập cho quét RFID thành phẩm theo booking. Module **Finished Go
 
 ## Phạm vi dữ liệu
 
-- Booking được đọc trực tiếp từ SOAP bằng cấu hình **RFID SOAP Account** theo Company. Mật khẩu dùng trường Password của Frappe và phải được admin nhập trên site.
-- Phiên mới, snapshot booking và scan detail được lưu trong database Frappe. App không kết nối SQL Server và không nhập lịch sử hoặc thiết bị từ project .NET.
+- Header booking và số lượng nguồn vẫn được đọc từ SOAP bằng **RFID SOAP Account** theo Company. Từ bản `0.1.71`, khi bật **RFID SQL Account**, Frappe đọc mapping thùng và RFID từ SQL Server bằng một truy vấn; nếu chưa bật cấu hình SQL, app tiếp tục dùng luồng SOAP cũ.
+- Kết nối SQL chạy trên máy chủ Frappe, không chạy trên tablet. Mật khẩu SOAP và SQL được lưu trong trường Password của Frappe. Phiên mới, snapshot booking và scan detail vẫn được lưu trong database Frappe.
 - Thiết bị phải là **Factory Device** đã Approved, active và gán Company trong `factory_management`. ID Frappe của thiết bị được dùng trên tablet.
 - Trang web có thể lưu snapshot và scan chưa hoàn thành trong IndexedDB. Lần đầu mở tablet phải có mạng để tải shell, xác thực thiết bị và nạp booking. Cache của host .NET cũ không được dùng lại. Camera QR cần HTTPS hoặc localhost.
 
@@ -18,11 +18,18 @@ Yêu cầu: Frappe `>=16.53,<17`, `factory_management >=0.1.76,<0.2`.
 
 1. Thêm repository và branch vào **bench** trên Pilot, sau đó chọn **Install App** cho đúng **site** đang mở Desk. Chỉ có file trong `/assets/` nghĩa là mã đã có trên bench, chưa chứng minh app đã cài vào site.
 2. Chạy migration qua quy trình Pilot. `bench migrate` đồng bộ DocType, Module Def và chạy patch để tạo hoặc cập nhật HTML trang tablet; bản `0.1.10` thêm patch `v0_1_10_sync_session_tabs`. Không sửa trực tiếp trên máy chủ.
-3. Biểu tượng app hiện cho người dùng đã đăng nhập Desk. Gán vai trò **RFID Scan Manager** hoặc **RFID Scan Operator** để xem các DocType tương ứng; manager tạo **RFID SOAP Account** theo Company và nhập URL, username, password trên Frappe.
+3. Biểu tượng app hiện cho người dùng đã đăng nhập Desk. Gán vai trò **RFID Scan Manager** hoặc **RFID Scan Operator** để xem các DocType tương ứng; manager tạo **RFID SOAP Account** theo Company. Từ bản `0.1.71`, tạo thêm **RFID SQL Account** để bật SQL trực tiếp: nhập server/database/username/password. Dùng login chỉ đọc; app từ chối `sysadmin`, `db_owner`, `db_datawriter`, `db_ddladmin` và quyền ghi trên các bảng/views nguồn.
 4. Tạo và duyệt thiết bị trong **Factory Device**; mở trang tablet trên HTTPS, nhập hoặc quét ID thiết bị Frappe.
 5. Nghiệm thu: chọn nhiều booking → xem xung đột → tạo phiên → scan RFID (có thể offline) → kết nối lại → hoàn thành → xem lịch sử.
 
 Không đưa thông tin đăng nhập SOAP, SQL hoặc SSH vào GitHub, OpenAPI hay Postman collection. Dữ liệu phiên .NET trước đây tiếp tục xem trên ứng dụng cũ.
+
+### SQL Server trực tiếp (0.1.71)
+
+- Frappe đọc booking header và các trường source `quantity` qua hai SOAP operation hiện có; SQL Server cung cấp danh sách thùng vật lý, mapping và RFID qua `T_BOOKING` → `T_BOOKING_CONTAINER` → `T_CONTAINER` → `T_CONTAINER_PACK` → `T_PACK`, kết hợp `V_Pack` và `V_PackDetail`.
+- Login SQL được cấu hình theo Company trong **RFID SQL Account**. Khi `enabled=1`, SQL là nguồn chính cho pack/RFID; lỗi SQL sẽ báo lỗi và không tự chuyển sang SOAP. Tắt cấu hình SQL để quay lại SOAP cũ.
+- Cài dependency Python `pyodbc>=5.3,<6` cùng app và cài Microsoft ODBC Driver 17 hoặc 18 trên **máy chủ Frappe**. Với Linux, cài package driver theo hướng dẫn [Microsoft](https://learn.microsoft.com/en-us/sql/connect/odbc/linux/installing-the-microsoft-odbc-driver-for-sql-server-on-linux). Máy chủ Frappe cũng cần network route tới SQL Server.
+- Cấp login chuyên dụng quyền `SELECT` trên các bảng/views nguồn, không cấp quyền ghi hoặc role quản trị. Kết nối bật `ApplicationIntent=ReadOnly` và `Encrypt=yes`; không bỏ qua kiểm tra chứng thư mặc định.
 
 Nếu Desk chưa hiện biểu tượng, kiểm tra **Installed Apps** của đúng site trong Pilot. App phải có tên `finished_good_pack_rfid_scan` và trang `/finished-good-pack-rfid-scan` phải mở được. Nếu API báo `App finished_good_pack_rfid_scan is not installed`, hãy dùng bước **Install App** trên site; thao tác **Update App** trên bench chưa đủ.
 

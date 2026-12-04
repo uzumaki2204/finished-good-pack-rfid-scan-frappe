@@ -1,4 +1,4 @@
-"""Frappe-owned RFID sessions and frozen SOAP booking plans."""
+"""Frappe-owned RFID sessions and frozen ERP booking plans."""
 
 import hashlib
 import json

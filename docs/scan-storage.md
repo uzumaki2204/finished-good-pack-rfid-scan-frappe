@@ -20,7 +20,7 @@ New writes verify the persisted fields and fall back to the original JSON for un
 
 Fresh production installs do not create `RFID Snapshot Migration`. The one-time backfill/cleanup module and its DocType were removed from the package after Dev conversion. No data-conversion command is required for an empty site. Normal Frappe install/migrate remains necessary for schema, roles, routes and indexes.
 
-`RFID Booking Snapshot` is required runtime data, not a migration log: it holds the session plan used by completion validation, refresh, recovery, unscanned-item comparison and reports. Keep it even on an initially empty site. Also keep `RFID Scan Session`, `RFID Scan Detail`, `RFID Session Photo` and `RFID SOAP Account`.
+`RFID Booking Snapshot` is required runtime data, not a migration log: it holds the session plan used by completion validation, refresh, recovery, unscanned-item comparison and reports. Keep it even on an initially empty site. Also keep `RFID Scan Session`, `RFID Scan Detail`, `RFID Session Photo`, `RFID SOAP Account` and `RFID SQL Account`.
 
 The legacy JSON reader and fallback remain to preserve unexpected source fields. New supported scan records use explicit fields directly. Existing Dev migration audit data is not automatically deleted; this release adds no destructive schema/data cleanup hook.
 

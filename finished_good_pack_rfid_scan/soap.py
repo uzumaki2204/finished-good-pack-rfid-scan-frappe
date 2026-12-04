@@ -313,8 +313,8 @@ def _market(code):
     return frappe.db.get_value("Market", {"code": code, "is_active": 1}, ["name", "name_en"], as_dict=True)
 
 
-def _booking_sources(company, booking_id):
-    """Only SOAP reads and Frappe master lookups; no SQL Server connection."""
+def _booking_header_sources(company, booking_id):
+    """Read the booking header and physical source cartons through SOAP."""
     normalized_id = text(booking_id)
     if not normalized_id:
         raise RfidError("error.bookings_required")
@@ -340,6 +340,12 @@ def _booking_sources(company, booking_id):
     if int(booking.get("conActShipPackCnt") or 0) <= 0:
         raise RfidError("error.booking_unready", booking_id=normalized_id)
     sources = _booking_details(account, booking["innerBookingId"])
+    return account, password, booking, sources
+
+
+def _booking_sources(company, booking_id):
+    """Load SOAP booking data and its matching cartons."""
+    account, password, booking, sources = _booking_header_sources(company, booking_id)
     groups = defaultdict(set)
     for source in sources:
         if source.get("isVirtual") or source.get("sourceIsDel") or not source.get("usedPackNum"):
@@ -368,7 +374,18 @@ def preload_booking(company, booking_id):
 
 
 def refresh_booking(company, booking_id, full=False, previous=None):
-    """Server-only Redis cache; expiry safely falls back to a complete read."""
+    """Load a full booking through SQL when enabled, otherwise use SOAP cache."""
+    from finished_good_pack_rfid_scan import sql_source
+
+    sql_account = sql_source.enabled_account(company)
+    if sql_account:
+        metrics = start_metrics.current()
+        started = time.perf_counter()
+        _, _, booking, sources = _booking_header_sources(company, booking_id)
+        if metrics:
+            metrics.add("soap_sources_ms", start_metrics.elapsed(started))
+        return sql_source.load_booking(company, booking, sources, _market, configured=sql_account)
+
     metrics = start_metrics.current()
     started = time.perf_counter()
     account, password, booking, sources, packs = _booking_sources(company, booking_id)

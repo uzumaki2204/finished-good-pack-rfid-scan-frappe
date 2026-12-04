@@ -1,0 +1,97 @@
+{
+  "doctype": "DocType",
+  "name": "RFID SQL Account",
+  "module": "Finished Good Pack RFID Scan",
+  "custom": 0,
+  "autoname": "field:company",
+  "track_changes": 1,
+  "fields": [
+    {
+      "fieldname": "company",
+      "label": "Company",
+      "fieldtype": "Link",
+      "options": "Company",
+      "reqd": 1,
+      "unique": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "enabled",
+      "label": "Enabled",
+      "fieldtype": "Check",
+      "default": "1",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "server",
+      "label": "SQL Server",
+      "fieldtype": "Data",
+      "length": 255,
+      "reqd": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "database",
+      "label": "Database",
+      "fieldtype": "Data",
+      "length": 128,
+      "reqd": 1,
+      "default": "UNIQLO",
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "username",
+      "label": "Read-only SQL username",
+      "fieldtype": "Data",
+      "length": 128,
+      "reqd": 1
+    },
+    {
+      "fieldname": "password",
+      "label": "Password",
+      "fieldtype": "Password",
+      "reqd": 1
+    },
+    {
+      "fieldname": "driver",
+      "label": "ODBC Driver",
+      "fieldtype": "Select",
+      "options": "ODBC Driver 18 for SQL Server\nODBC Driver 17 for SQL Server",
+      "default": "ODBC Driver 18 for SQL Server",
+      "reqd": 1
+    },
+    {
+      "fieldname": "trust_server_certificate",
+      "label": "Trust Server Certificate",
+      "fieldtype": "Check",
+      "default": "0",
+      "description": "Enable only when SQL Server uses a certificate that the Frappe host cannot validate."
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    },
+    {
+      "role": "RFID Scan Manager",
+      "read": 1,
+      "write": 1,
+      "create": 1,
+      "delete": 1
+    }
+  ],
+  "field_order": [
+    "company",
+    "enabled",
+    "server",
+    "database",
+    "username",
+    "password",
+    "driver",
+    "trust_server_certificate"
+  ]
+}

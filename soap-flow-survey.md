@@ -13,7 +13,7 @@ Endpoint:
 
 Trang dịch vụ liệt kê 244 operation. WSDL có 245 operation. HelloWorld chỉ xuất hiện trong WSDL.
 
-Workspace có một client SOAP trong app finished-good-pack-rfid-scan-frappe. Client gọi 5 operation: UserLogin, QueryBookingDividPage, QueryBookingDetail, GetPackListByPage và GetPackDetailList. App dùng SOAP 1.1. Không thấy app này gọi các method ghi booking, container hoặc shipment.
+Trước bản `0.1.71`, client SOAP trong app gọi 5 operation: UserLogin, QueryBookingDividPage, QueryBookingDetail, GetPackListByPage và GetPackDetailList. Từ `0.1.71`, nếu Company bật **RFID SQL Account**, app giữ hai operation đầu để lấy header và source `quantity`, sau đó đọc mapping pack/RFID qua SQL Server; SOAP đầy đủ vẫn là phương án khi chưa bật SQL. App dùng SOAP 1.1 và không gọi method ghi booking, container hoặc shipment.
 
 Mã client nằm trong [soap.py](finished_good_pack_rfid_scan/soap.py). Frappe gọi client khi bắt đầu phiên, nạp booking hoặc làm mới snapshot. [service.py](finished_good_pack_rfid_scan/service.py)
 
@@ -23,19 +23,19 @@ Mã client nằm trong [soap.py](finished_good_pack_rfid_scan/soap.py). Frappe g
 flowchart LR
     A["Tablet yêu cầu bắt đầu hoặc nạp booking"] --> B["Frappe gọi SOAP"]
     B --> C["QueryBookingDividPage<br/>tìm booking"]
-    C --> D["QueryBookingDetail<br/>lấy carton được phân bổ"]
-    D --> E["GetPackListByPage<br/>lấy carton theo DO và sample"]
-    E --> F{"Cần tải chi tiết RFID?"}
-    F -->|Có| G["UserLogin"]
-    G --> H["GetPackDetailList<br/>đọc RFID, SKU, màu, cỡ"]
-    F -->|Không| I["Ghép source carton với PackInfo"]
+    C --> D["QueryBookingDetail<br/>lấy carton được phân bổ và quantity"]
+    D --> E{"Company bật RFID SQL Account?"}
+    E -->|Có| F["Frappe đọc SQL<br/>mapping pack + RFID trong một truy vấn"]
+    E -->|Không| G["GetPackListByPage<br/>lấy carton theo DO và sample"]
+    G --> H["UserLogin + GetPackDetailList<br/>đọc RFID từng carton"]
+    F --> I["Ghép source carton với pack và chi tiết RFID"]
     H --> I
     I --> J["Tạo booking snapshot"]
     J --> K["Lưu trong Frappe và cache"]
     K --> L["Tablet quét theo snapshot qua API Frappe"]
 ```
 
-Thứ tự SOAP này được xác nhận trong mã. Client tìm booking bằng innerBookingId, dispBookingId hoặc BookingRequestNo. Nếu khớp nhiều bản ghi, client chọn bản có modifyTime mới nhất.
+Thứ tự SOAP này được xác nhận trong nhánh SOAP fallback của mã. Client tìm booking bằng innerBookingId, dispBookingId hoặc BookingRequestNo. Nếu khớp nhiều bản ghi, client chọn bản có modifyTime mới nhất.
 
 QueryBookingDividPage nhận mã tìm kiếm qua doNo. Client đặt containerShipStatus=99, isDel=0, IsChange=0 và ChangeFlag=false. Mỗi trang yêu cầu tối đa 10.000 bản ghi.
 
@@ -45,11 +45,11 @@ GetPackListByPage tìm PackInfo theo DO và sampleCode, với IsDel=0. Client đ
 
 Client bỏ qua carton ảo, carton đã xóa và source không có UsedpackNum. Client từ chối booking nếu conActShipPackCnt không lớn hơn 0. Carton không ghép được và carton không có RFID được báo riêng.
 
-Khi cần chi tiết RFID, client gọi UserLogin rồi GetPackDetailList cho từng carton cần tải. Response cung cấp RFID, SKUCode, ColorCode, SizeCode và cờ kiểm kim. Lượt nạp đầy đủ tải chi tiết cho toàn bộ carton.
+Ở nhánh SOAP fallback, khi cần chi tiết RFID, client gọi UserLogin rồi GetPackDetailList cho từng carton cần tải. Response cung cấp RFID, SKUCode, ColorCode, SizeCode và cờ kiểm kim. Lượt nạp đầy đủ tải chi tiết cho toàn bộ carton.
 
-Refresh luôn đọc lại booking, pre-pack detail và danh sách pack. Redis cache tránh tải lại chi tiết RFID nếu dữ liệu chưa đổi. Cache hết hạn sau 30 phút. Client yêu cầu kiểm tra đầy đủ khi cache thiếu, đã quá 10 phút, số lượng planned/actual vừa khớp lại hoặc caller yêu cầu full. Client chỉ ghi cache sau khi đọc SOAP hoàn tất.
+Ở nhánh SOAP fallback, refresh đọc lại booking, pre-pack detail và danh sách pack. Redis cache tránh tải lại chi tiết RFID nếu dữ liệu chưa đổi. Cache hết hạn sau 30 phút. Client yêu cầu kiểm tra đầy đủ khi cache thiếu, đã quá 10 phút, số lượng planned/actual vừa khớp lại hoặc caller yêu cầu full. Client chỉ ghi cache sau khi đọc SOAP hoàn tất.
 
-Frappe lưu snapshot booking và scan detail riêng. App không kết nối SQL Server. Tablet quét theo snapshot và gửi scan qua API Frappe. Luồng hoàn thành không gọi SOAP SavePack hay CheckPackageWithContainer. [service.py](finished_good_pack_rfid_scan/service.py)
+Frappe lưu snapshot booking và scan detail riêng. Từ `0.1.71`, SQL tùy chọn thay thế SOAP `GetPackListByPage` và hàng nghìn SOAP `GetPackDetailList`; header/source vẫn qua SOAP để giữ đúng dữ liệu booking và `quantity`. Tablet chỉ nhận snapshot từ Frappe, không nhận thông tin kết nối SQL. Luồng hoàn thành không gọi SOAP SavePack hay CheckPackageWithContainer. [service.py](finished_good_pack_rfid_scan/service.py)
 
 ## 3. Các nhóm luồng được mô tả trong SOAP
 
@@ -125,7 +125,92 @@ Một số bảng staging/import và bảng nhận kết quả shipment có 0 d�
 
 Ở phía Frappe, app chỉ đọc booking/pack/RFID qua 5 SOAP operation được nêu ở mục 1–2 và lưu snapshot riêng. Các stored procedure ghi pack, kiểm kim hoặc xác nhận carton/container là dấu hiệu hệ thống SQL còn phục vụ những client khác, nhưng không được app RFID này gọi trong luồng đã rà soát.
 
-### 6.3 Chất lượng ràng buộc và lưu ý vận hành
+### 6.3 Đối chiếu từng luồng SOAP với bảng/cột SQL
+
+Ngày mở rộng đối chiếu: 2026-12-04. Catalog SQL cho biết view/procedure nào tham chiếu object và cột nào; SOAP server ASMX không có trong workspace. Vì vậy, chỉ hai operation `CheckPackageWithContainer*` khớp trực tiếp tên và chữ ký procedure. Với các operation khác, phần dưới là **ánh xạ theo chức năng/model/view**, không phải bằng chứng ASMX gọi đúng object đó. Danh sách cột là các cột liên quan được tìm thấy, không phải toàn bộ cột của mỗi bảng.
+
+#### A. Luồng app RFID: nạp booking và đối chiếu pack
+
+Đây là 5 SOAP operation app gọi thật. Cột SOAP đọc/ghi được xác nhận trong client; cột SQL là ánh xạ tốt nhất từ view/procedure và schema hiện có.
+
+| SOAP operation | Model/cột SOAP app dùng | Bảng/cột SQL tương ứng | Độ chắc chắn |
+| --- | --- | --- | --- |
+| `QueryBookingDividPage` | Gửi `doNo`, `containerShipStatus`, `isDel`, `IsChange`, `ChangeFlag`; lấy `innerBookingId`, `dispBookingId`, `BookingRequestNo`, `conPreShipPackCnt`, `conActShipPackCnt`, `modifyTime`. | View `V_Booking` phát booking ID, request no, trạng thái và số pack dự kiến/thực tế. Dependency: `T_BOOKING(InnerBookingId, DispBookingId, BookingRequestNo, BookingType, BookingShipStatus, IsDel)`, `T_BOOKING_CONTAINER(InnerBookingId, InnerContainerId, IsVirtual, IsDel)`, `T_CONTAINER(InnerContainerId, ContainerShipStatus, IsDel, isChange, Storage, UsedStorage)`, `T_CONTAINER_SET(InnerContainerId, ConPreShipPackCnt, ConActShipPackCnt, IsDel)`. `T_BOOKING.ModifyTime` tồn tại nhưng không nằm trong output dependency của `V_Booking`; nguồn `modifyTime` SOAP cần xác minh ở ASMX. | Candidate theo `V_Booking` và field SOAP; không thấy mã ASMX để chốt query thực tế. |
+| `QueryBookingDetail` | Gửi `bookingID`; lấy `innerContainerId`, `dispContainerId`, `orderNo`, `doNo`, `setCode`, `sampleCode`, `UsedpackNum`, `quantity`, `warehouse`, `IsDel`, `IsVirtual`. | Ứng viên: `T_BOOKING_CONTAINER(InnerBookingId, InnerContainerId, IsVirtual, IsDel)`, `T_CONTAINER(InnerContainerId, DispContainerId)`, `T_BOOKING_SUBDO_DETAIL(BookingRequestNo, PONo, DONo, SubDoNo, SetCode, ShipmentQuantity, LoadQuantity)`, `T_DO_INFO(OrderNo, DONo, ProductOrderNo, Warehouse, ETAWH)`, `T_SET_INFO(OrderNo, DONo, SetCode, Quantity, IsDel)`, `V_ALLPACK(InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, SampleCode, QtyPerSet, IsDel)`. `V_T_PACK_RFIDSCAN` kết hợp booking/container/DO với `V_ALLPACK`, nhưng output view không có đủ `InnerContainerId`, `UsedpackNum`, `quantity`, `warehouse`; những field này cần thêm projection/join ở server hoặc nguồn khác. | Mapping theo `PrePackingModel` và các view/bảng có liên quan; cột nguồn của một số field chưa chốt được. |
+| `GetPackListByPage` | Lọc `IsDel=0`, `DONo`, `SampleCode`; lấy `InnerPackNum`, `DispPackNum`, PO/DO/set/sample/item, `QtyPerSet`, warehouse, ship-to port. | View `V_Pack` có đúng các field trả về. Nguồn chính: `T_PACK(InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, SampleCode, ScanType, QtyPerSet, PackType, Factory, WorkShop, IsDel, SSCC)`, `T_DO_INFO(DONo, ProductOrderNo, Warehouse, ShipToPortCode, ShipToPort, Address, Telephone)`, `T_PO_INFO(OrderNo, ItemCode, Item, IsDel, RepresentativeSampleCode)`, `T_MST_PACK(PackType, TypeCode, Length, Width, Height, Volume, Weight)`. `V_Pack` còn lấy `T_PACK_DETAIL.InnerPackNum, IsMetalCheck` và `T_SET_SHIPMENT.PackWeight`. | Khớp field SOAP với output `V_Pack`; operation-to-view vẫn là suy luận. |
+| `UserLogin` | Gửi `UserId`, `Password`, `UserType`, `UserStatus`, `IsDel`, `LoginIP`, `LoginDevice`; client kiểm `UserLoginResult`. | Ứng viên xác thực: `T_USER(UserId, Password, UserType, UserStatus, IsDel, LoginIP, LoginDevice, LoginTime)`. `V_User` cũng project `Password`, `OldPassword`, `RePassword`; đây chỉ là cấu trúc view, không có giá trị nào được đọc. | Suy luận theo model `UserInfo`; không kiểm tra implementation xác thực. |
+| `GetPackDetailList` | Gửi pack ID/PO/DO/set và `IsDel=0`; lấy `InnerPackNum`, `DispPackNum`, PO/DO/set, RFID, SKU, màu/cỡ và `IsMetalCheck`. | View `V_PackDetail` phát các field này. Dependency: `T_PACK_DETAIL(InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, RFID, SKUCode, IsDel, IsMetalCheck)`, `T_ORDER_DETAIL(OrderNo, DetailNo, SKUCode, ColorCode, Color, SizeCode, Size, PatternDimensionCode, SampleCode, ItemCode, Item)`, `T_SET_DETAIL(OrderNo, DONo, SetCode, ColorCode, Color, SizeCode, Size, PatternDimensionCode)`. SQL lưu RFID dạng `binary(32)`; view trả `RFID` dạng chuỗi. | Khớp output `V_PackDetail`; operation-to-view và cách serialize RFID cần xác nhận ở ASMX. |
+
+#### B. Luồng PO/DO, import đơn và mapping
+
+SOAP liên quan gồm `GetOrderListByPage`, `GetOrderDoList`, `GetOrderPODetailList`, `GetOrderSetList`, `GetOrderSetDetailList`, `ImportOrderExcelInfo`, các method `GetMapping*`/`UpdatePODOMapping` và các method xóa mapping.
+
+- Procedure `P_ImportOrderExcel` tham chiếu staging `S_ORDER_DETAIL`, `S_SET_DETAIL`, rồi nhóm bảng `T_PO_INFO`, `T_PO_ADD_INFO`, `T_DO_INFO`, `T_ORDER_DETAIL`, `T_SET_INFO`, `T_SET_DETAIL`, `T_SET_SHIPMENT`, `T_CONTAINER_SET`, `T_PACK` và `T_BASIC_INFO`.
+- Các cột nghiệp vụ chính: `T_PO_INFO(OrderNo, RevisionNo, SampleCode, ItemCode, Item, DocumentStatus, ETAWH, IsDel)`; `T_PO_ADD_INFO(OrderNo, VendorCode, Vendor, ManagementFactoryCode, BranchFactoryCode, AllocationOrderNumber)`; `T_DO_INFO(OrderNo, DONo, ProductOrderNo, ItemCode, ETAWH, Warehouse, ShipToPortCode, ShipToPort, IsDel)`; `T_ORDER_DETAIL(OrderNo, DetailNo, SKUCode, ColorCode, SizeCode, PatternDimensionCode, SampleCode, OrderQty_Pcs, IsDel)`.
+- Set và mapping: `T_SET_INFO(OrderNo, DONo, SetCode, Quantity, IsDel)`; `T_SET_DETAIL(OrderNo, DONo, SetCode, SetDetailNo, Quantity, ColorCode, SizeCode, QtyPerSet, PickingUnit, IsDel)`; `T_SET_MAPPING(OrderNo, DONo, SetCode, Quantity, OriginalOrderNo, OriginalDONo, OriginalSetCode, AssignedQuantity)`; `T_SET_SHIPMENT(OrderNo, DONo, SetCode, Quantity, PackCnt, PreShipPackCnt, ActShipPackCnt, SetShipStatus, IsDel)`.
+- View `V_PoInfo`/`V_DoInfo` nối PO/DO với sample, ETA, item, mapping set và số pack/container. `T_SET_MAPPING` xuất hiện trong các view mapping nhưng không có FK khai báo. Tên procedure xác nhận import SQL; các SOAP operation cụ thể chưa được liên kết trực tiếp với procedure.
+
+#### C. Luồng set, đóng carton, RFID và xóa carton
+
+SOAP liên quan gồm nhóm `GetSet*`, `GetSetDetail*`, `GetPack*`, `GetPackDetailList`, `GetRFIDData`, `SaveSetPack`, `SaveSetPackBasic`, `SavePack`, `DeletePack`, `SaveCartonNo` và nhóm random pack.
+
+- Đọc set: `V_Set` tham chiếu `T_SET_INFO(DONo, OrderNo, SetCode, Quantity, IsDel)`, `T_SET_DETAIL(DONo, SetCode, QtyPerSet, PickingUnit)`, `T_SET_SHIPMENT(DONo, SetCode, PackCnt, PackType, PackWeight, SetShipStatus)`, `T_PACK_NUM(DONo, SetCode, StartNum, EndNum)`, `T_DO_INFO(DONo, ProductOrderNo, ShipToPortCode, Warehouse)`, `T_PO_INFO(OrderNo, SampleCode, ItemCode, Item, Year)` và `T_MST_PACK(PackType, TypeCode, Length, Width, Height, Volume, Weight)`. Procedure `P_SetCartonNo` còn tham chiếu `T_PACK_NUM_DETAIL(DONo, SetCode, FirstNum, Factory, WorkShop, StartNum, EndNum, CurrentNum, IsBreak, IsOver)`.
+- Đọc detail: `V_SetDetail` dùng `T_SET_DETAIL(OrderNo, DONo, SetCode, SetDetailNo, Quantity, ColorCode, Color, SizeCode, Size, QtyPerSet, PickingUnit, IsDel)` và `T_PO_INFO(OrderNo, SampleCode, ItemCode, Item)`.
+- Lưu pack: `P_SaveSetPack` và `P_SPLSaveSetPack` tham chiếu/ghi `T_PACK`, `T_PACK_DETAIL`, `T_PACK_RECORD`, `T_PACK_DETAIL_RECORD`, `T_PACK_NUM`, `T_PACK_NUM_DETAIL`, `T_SET_INFO`, `T_SET_SHIPMENT`, `T_CBM_INFO` và `T_METALCHECK_DETAIL`. Cột chính ở `T_PACK`: `InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, SampleCode, PackType, ScanType, QtyPerSet, Factory, WorkShop, IsDel, SSCC, packkey`; `T_PACK_DETAIL`: `InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, RFID, SKUCode, IsDel, IsMetalCheck, MetalCheckTime`. Với detail XML, dependency metadata xác nhận bảng được dùng nhưng không liệt kê hết column-level operation.
+- Random pack: `P_SaveRandom` ghi `T_MST_RANDOM(AssortID, DONo, Year, SeasonCode, ItemCode, FactorySequenceNumber, SetCode, SkuQtyInfo, InputState, IsUsed, Remarks)` và `T_MST_RANDOM_DETAIL(Id, PatternDimensionCode, ColorCode, Color, SizeCode, Size, Qty)`; `P_DeleteMstRandom` tham chiếu ID của hai bảng này, `P_SPLSaveSetPack` tham chiếu header `T_MST_RANDOM`. `T_RANDOM_SET_NUM(OrderNo, SampleCode, ItemCode, Year, DONo, SetCode, SetNum)` có cấu trúc liên quan số set nhưng không có dependency tĩnh tìm được. Tên SOAP `SaveRandom` gần khớp procedure `P_SaveRandom`; luồng runtime vẫn cần ASMX để xác nhận.
+- Lưu pack: `P_SaveSetPack` và `P_SPLSaveSetPack` tham chiếu/ghi `T_PACK`, `T_PACK_DETAIL`, `T_PACK_RECORD`, `T_PACK_DETAIL_RECORD`, `T_PACK_NUM`, `T_PACK_NUM_DETAIL`, `T_SET_INFO`, `T_SET_SHIPMENT`, `T_CBM_INFO` và `T_METALCHECK_DETAIL`. Cột chính ở `T_PACK`: `InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, SampleCode, PackType, ScanType, QtyPerSet, Factory, WorkShop, IsDel, SSCC, packkey`; `T_PACK_DETAIL`: `InnerPackNum, DispPackNum, OrderNo, DONo, SetCode, RFID, SKUCode, IsDel, IsMetalCheck, MetalCheckTime`. Với detail XML, dependency metadata xác nhận bảng được dùng nhưng không liệt kê hết column-level operation.
+- Xóa pack: `P_DeletePack` chuyển record sang `T_PACK_DELETE`, `T_PACK_DETAIL_DELETE`, `T_PACK_RECORD`, `T_PACK_DETAIL_RECORD`; cập nhật cờ xóa ở pack/detail và có tham chiếu container/metal-check/set shipment. Các cột audit `IsDel, Deleter, DeleteTime, Modifyer, ModifyTime, OperateTime, Type` giúp lưu vết thao tác.
+
+#### D. Luồng booking, container và phân bổ pre-pack
+
+SOAP liên quan gồm `QueryBookingDividPage`, `QueryBookingDetail`, `ActLoadDetail`, `GetMissingPackInfoByInnerContainerID`, `AddOrUpdateBooking`, `AddOrUpdateContainer`, `SubmitPrePacking*`, `UpdateBooking*`, `UpdateContainer*`, `deleteBooking`, `deleteContainer` và các method trạng thái.
+
+- View `V_Booking` tổng hợp `T_BOOKING(InnerBookingId, DispBookingId, BookingRequestNo, BookingType, ShiptoPortCode, ShiptoPort, BookingShipStatus, IsDel, ActualEXF, InvoiceNo, DateOfInvoice, LCNo, LCPublishDate, LastClickTime, ClickCount)`, `T_BOOKING_CONTAINER(InnerBookingId, InnerContainerId, IsVirtual, IsDel)`, `T_CONTAINER(InnerContainerId, ContainerShipStatus, IsDel, Storage, UsedStorage)` và `T_CONTAINER_SET(InnerContainerId, ConPreShipPackCnt, ConActShipPackCnt, IsDel)`.
+- View `V_Container` trả `InnerContainerId, DispContainerId, TypeCode, SealNumber, ETD, PreEFD, ShipType, Length, Width, Height, ShiptoPortCode, ShiptoPort, ConPreShipPackCnt, ConActShipPackCnt, Storage, UsedStorage, ContainerShipStatus, isChange`; các nguồn chính là `T_CONTAINER`, `T_MST_CONTAINER` và `T_CONTAINER_SET`.
+- `P_UpdateBooking` ghi booking/container: `T_BOOKING(InnerBookingId, BookingRequestNo, ShiptoPortCode, ShiptoPort)`, `T_BOOKING_CONTAINER(InnerBookingId, InnerContainerId, IsVirtual, IsDel)`, `T_CONTAINER(ContainerType, ContainerShipStatus, DispContainerId, ETD, PreEFD, SealNumber, ShipType, Storage, ShiptoPort, isChange)`. Procedure đọc dữ liệu lịch sử từ `T_BOOKING_HISTORY`/`T_BOOKING_SET_HISTORY` và cập nhật `T_BOOKING_SUBDO_DETAIL`; cột pre-pack đáng chú ý: `BookingRequestNo, PONo, DONo, SubDoNo, SetCode, ShipmentQuantity, LoadQuantity, STATUS`.
+
+#### E. Luồng quét tải carton vào container
+
+SOAP `CheckPackageWithContainer` và `CheckPackageWithContainerRFID` trùng tên procedure và chữ ký tham số (`InnerContainerId`, pack number, DO, user, số lượng; bản RFID thêm `InnerPackNum`, `SetCode`, `PackType`). Đây là ánh xạ SQL chắc nhất.
+
+- Procedure đọc `T_BOOKING(InnerBookingId, BookingRequestNo, BookingType, IsDel)`, `T_BOOKING_CONTAINER(InnerBookingId, InnerContainerId, IsDel, IsVirtual)`, `T_CONTAINER(InnerContainerId, DispContainerId, ContainerShipStatus, SealNumber, Storage, ShiptoPort, IsDel)`, `T_DO_INFO(DONo, Warehouse, IsDel)`, `T_PACK/ V_ALLPACK(InnerPackNum, DispPackNum, DONo, SetCode, SampleCode, PackType)` và `T_MST_PACK(PackType, Length, Width, Height)`.
+- Procedure cập nhật liên kết tải `T_CONTAINER_PACK(InnerContainerId, InnerPackNum, ActShipTime, IsDel, SealNumber, SubDo, Creater, CreateTime)` và tổng hợp `T_CONTAINER_SET(InnerContainerId, DONo, SetCode, ConPreShipPackCnt, ConActShipPackCnt, ConSPLPreShipPackCnt, strSubDo, IsDel)`.
+- Quy tắc booking/set phụ thuộc `T_BOOKING_SUBDO_DETAIL(BookingRequestNo, DONo, SubDoNo, SetCode, ShipmentQuantity, LoadQuantity, ModifyTime)` và mapping `T_SET_MAPPING(DONo, OriginalDONo, SetCode, OriginalSetCode)`. Cả hai procedure còn tham chiếu `T_BASIC_INFO(Type, Value, IsDel)` cho cấu hình và bản RFID có đọc `T_PACK_DELETE(InnerPackNum)`.
+- Các SOAP `CheckPackageDelete`, `CheckChangeContainerPack`, `GetBookingScanFlag`, `GetConActShipPackCnt*` cùng nghiệp vụ nhưng chưa ánh xạ được từng method tới SQL module riêng.
+
+#### F. Luồng shipment, packing list, stock và discrepancy
+
+SOAP liên quan gồm `GetActPackingListDetail*`, `GetPackingListDetail`, `GetG1ExportDetail`, `GetStock*`, `GetDiscrepancyList`, `QueryShipmentResultReceiveBy*`, `QueryTSETSHIPMENTPackCnt` và `UpdateTSETSHIPMENTPackCnt`.
+
+- Packing/stock: `V_Pack` dùng cột pack, DO, item, warehouse, ship-to port và kích thước carton nêu ở luồng A/C. `V_Stock` nối `T_BOOKING_CONTAINER(InnerContainerId, IsDel, IsVirtual)`, `T_CONTAINER_SET(InnerContainerId, DONo, SetCode, ConActShipPackCnt, IsDel)`, `T_DO_INFO(DONo, OrderNo, ProductOrderNo)`, `T_PO_INFO(OrderNo, IsDel)`, `T_SET_DETAIL(DONo, SetCode, ColorCode, SizeCode, PatternDimensionCode, QtyPerSet, IsDel)` và `T_SET_SHIPMENT(DONo, SetCode, PackCnt, Quantity, IsDel)`.
+- Discrepancy: `V_DiscrepancyQuery` dùng `T_CONTAINER_PACK(InnerPackNum, ActShipTime)`, `T_PACK(InnerPackNum, DispPackNum, OrderNo, DONo, SetCode)`, `T_PO_INFO/ T_PO_INFO_HISTORY(OrderNo, DocumentStatus)` và `T_SET_SHIPMENT(OrderNo, DONo, SetCode, Quantity)`; view phát `Order_Qty`, `Pack_Qty`, `Ship_Qty`, `DiscrepancyCartonNo`.
+- Các bảng nhận shipment có schema tương ứng `T_SHIPMENTRESULTRECEIVEBYDO(DONo, SubDoNo, TransportationMethod, ActualEXF, InvoiceNo, DateOfInvoice, LCNo, LCPublishDate, Comment)`, `...BYCONTAINER(DONo, SubDoNo, DispContainerId, ContainerType, SealNumber)`, `...BYPACK(DONo, SubDoNo, DispContainerId, SetCode, DispPackNum, PackKey, SSCC)`, `...BYSET(DONo, DispContainerId, SubDoNo, SetCode, SetTypeCode, ConActShipPackCnt, DispPackNum, Length, Width, Height, Weight, GrossWeight)` và `...BYSKU(DONo, SubDoNo, DispContainerId, SetCode, SKUCode, QtyPerSet)`. Các bảng này đang rỗng theo metadata và không có static SQL dependency tìm được; coi là schema ứng viên cho nhóm SOAP nhận kết quả, chưa thể xác nhận runtime.
+
+#### G. Luồng kiểm kim và bad tag
+
+SOAP liên quan gồm `AddMetalCheckRFID`, `GetMetalCheckDetail`, `GetMetalCheckDetailExport`, `SaveBadTag`, `GetBadTag`, `GetContactinfo` và trạng thái chức năng kiểm kim.
+
+- Procedure `P_MetalCheckRFID` tham chiếu `T_METALCHECK_DETAIL(RFID, IsDel, Modifyer, ModifyTime)` và ghi lịch sử vào `T_METALCHECK_DETAIL_RECORD(OrderNo, DetailNo, SKUCode, BaggingAddress, RFID, IsDel, Creater, CreateTime, OperateTime, Type)`.
+- View `V_MetalCheckDetail` kết hợp `T_METALCHECK_DETAIL(RFID, SKUCode, IsDel, Creater, CreateTime, Modifyer, ModifyTime)`, `T_ORDER_DETAIL(SKUCode, ItemCode, SampleCode, ColorCode, Color, SizeCode, Size, PatternDimensionCode)` và `T_USER(UserId, UserName)`; output có RFID, SKU/item, màu/cỡ, người thao tác và thời gian.
+- `P_SaveBadTag` ghi `T_BADTAG(ReportDate, FactoryCode, FactoryName, TagSupplier, SampleCode, OrderNo, DetectedDate, Quantity, Reason, Remark, DONo, SetCode, POtotal, Contactinfo, Workshop, TagSupplierID)`. `V_BADTAG` trả `SetCode, DONo, ReportDate`.
+- `P_SaveSetPack` còn liên hệ `T_METALCHECK_FUNCTION(WorkShop, MetalCheckFlag, IsDel)` và `T_METALCHECK_DETAIL`; cờ `T_PACK_DETAIL.IsMetalCheck`/`MetalCheckTime` lưu trạng thái theo RFID.
+
+#### H. Luồng tài khoản, phân quyền và cấu hình
+
+SOAP liên quan gồm `UserLogin`, `ChangeUserPassword`, `GetUser*`, `SaveUser`, `DeleteUser`, role/menu/function, `Get/Set/UpdateLoginSettingInfo`, `Get/SetDBSetting`, version, SKU whitelist và danh mục.
+
+- User: `P_SaveUser`/`P_DeleteUser` tham chiếu `T_USER`; các field nghiệp vụ gồm `UserId, UserName, Password, UserType, UserStatus, Sex, Duty, Tel, Mobile, Address, Comment, LoginIP, LoginDevice, LoginTime, IsDel` và audit. `V_User` hiển thị các field này cùng `OldPassword`, `RePassword`, `IsOnline`, `SaveType`. Không đọc giá trị mật khẩu; cần kiểm tra quyền/projection trước khi trả view này qua SOAP.
+- Role/menu: schema gồm `T_ROLE_INFO(RoleID, RoleName, Remarks, IsDel)`, `T_ROLE_FUNCTION(UserType, RootID, MenuID, FunID)`, `T_FUNCTION(FunID, MenuID, BtnID, BtnName, Sort)`, `T_MENU_INFO(MenuID, PageLevel, ParentID, PageName, ModuleClassName, OpenFlag, Sort)`. `V_User` dùng `T_ROLE_INFO`; dependency cụ thể của SOAP role/menu không xác định từ SQL catalog.
+- Cấu hình client: `T_LOGINSETTING_INFO(HostName, HostIp, CpuNmae, DispName, macId, HostId, ServerAddress, ServerPort, UpdatePath, rfidLanguage, AppVersion, PrintWay, CartonLabel, PrinterName, PrintPage, Factory, WorkShop, ReadInterval, OneScanInterval, ReaderPath, AntennaIP, AntennaPort, AntennaNumber, AntennaPower, Sensitivity, ConsecutivePower, CreateTime)`. `T_BASIC_INFO(Type, Value, IsDel)` là bảng cấu hình chung được nhiều procedure tham chiếu.
+- SKU whitelist: `P_SaveSKU`/`P_DeleteSKU` dùng `T_SKU_WhiteList(SKUCode, Comment, IsDel, Creater, CreateTime, Modifyer, ModifyTime, Deleter, DeleteTime)`.
+
+#### I. Các khoảng trống đối chiếu
+
+- Không thể kết luận chính xác từng method trong 245 SOAP operation gọi SQL object nào chỉ từ WSDL và SQL database. SOAP server có thể gọi view/procedure, chạy SQL inline, dùng dynamic SQL hoặc đi qua service khác.
+- `sys.dm_sql_referenced_entities` cho biết dependency tĩnh cấp module; một số procedure nhận XML và viết bảng detail nhưng metadata không liệt kê hết column-level mapping. Tên bảng/field được nêu ở các trường hợp này là schema/module evidence, không phải log thực thi.
+- Với operation không có procedure/view phụ thuộc tương ứng, báo cáo chỉ ghi bảng/cột ứng viên theo model và tên nghiệp vụ. Cần mã ASMX hoặc query trace được phê duyệt để xác nhận tuyệt đối.
+
+### 6.4 Chất lượng ràng buộc và lưu ý vận hành
 
 - Không có foreign key constraint nào được khai báo. Do đó quan hệ PO/DO/set/pack/booking/container nhiều khả năng được giữ bằng quy tắc trong ứng dụng hoặc stored procedure. Metadata này không cho biết hiện có orphan record hay không; chưa chạy kiểm tra dữ liệu đó.
 - 22 bảng không khai báo primary key: `T_BOOKING_CONTAINER`, `T_BOOKING_FROM_SPL`, `T_BOOKING_HISTORY`, `T_BOOKING_SET_FROM_SPL`, `T_BOOKING_SET_HISTORY`, `T_BOOKING_SUBDO_DETAIL`, `T_CONTAINER_SET`, `T_DISCREPANCY_LIST`, `T_DO_INFO_FROM_SPL`, `T_DO_INFO_HISTORY`, `T_METALCHECK_FUNCTION`, `T_METALCHECK_FUNCTION_HISTORY`, `T_MST_RANDOM_DETAIL`, `T_ORDER_DETAIL_FROM_SPL`, `T_ORDER_DETAIL_HISTORY`, `T_SET_DETAIL_FROM_SPL`, `T_SET_DETAIL_HISTORY`, và 5 bảng `T_SHIPMENTRESULTRECEIVEBY*`. Thiếu PK không tự chứng minh có dòng trùng; trước khi thay đổi cần kiểm tra unique index, cách ghi đồng thời và các truy vấn phụ thuộc.
@@ -133,7 +218,7 @@ Một số bảng staging/import và bảng nhận kết quả shipment có 0 d�
 - Dependency catalog không bắt được mọi tham chiếu tạo bằng dynamic SQL hoặc một số đối tượng phụ thuộc ngoài database. Cần mã server ASMX để chốt chính xác SOAP method nào gọi procedure/view nào.
 - WSDL còn công bố `GetComboBoxItem(strSql:string)`. Schema SQL không chứng minh đầu vào này được thực thi trực tiếp, nhưng nên rà soát implementation/ủy quyền/parameterization phía ASMX trước khi cho phép truy cập rộng.
 
-### 6.4 Kết luận tích hợp
+### 6.5 Kết luận tích hợp
 
 Schema và procedure xác nhận được các miền dữ liệu chính: booking/container, pack/RFID, PO/DO/set và metal check. Dependency phía SQL hỗ trợ mạnh cho ánh xạ SOAP theo chức năng, đặc biệt hai operation xác nhận carton vào container. Tuy vậy, liên kết giữa SOAP và database vẫn là ánh xạ theo hợp đồng WSDL cộng với dependency SQL; muốn chứng minh đầy đủ luồng runtime cần kiểm tra mã server ASMX hoặc log truy vấn được phép chia sẻ.
 
