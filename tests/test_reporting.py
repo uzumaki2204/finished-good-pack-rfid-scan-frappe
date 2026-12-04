@@ -12,6 +12,11 @@ except ImportError:
     sys.modules["frappe"] = frappe
 if not hasattr(frappe, "whitelist"):
     frappe.whitelist = lambda **kwargs: lambda fn: fn
+if "frappe.model.document" not in sys.modules:
+    sys.modules["frappe.model"] = types.ModuleType("frappe.model")
+    document_stub = types.ModuleType("frappe.model.document")
+    document_stub.bulk_insert = lambda *_args, **_kwargs: None
+    sys.modules["frappe.model.document"] = document_stub
 
 from finished_good_pack_rfid_scan import reporting as report
 from finished_good_pack_rfid_scan.report_print import render
@@ -53,7 +58,7 @@ class ReportingTests(unittest.TestCase):
             with self.assertRaises(PermissionError): method(*args)
         self.db.sql.assert_not_called()
 
-    def test_options_only_include_existing_session_data_without_date_filter(self):
+    def test_options_only_include_sessions_in_selected_date_range(self):
         self.db.sql.side_effect = [
             [types.SimpleNamespace(company="C1", device="D1", status="Completed")],
             [types.SimpleNamespace(booking_id="B1", orders='["PO1", "PO1"]')],
@@ -69,13 +74,24 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(calls[1].kwargs["filters"], {"name": ["in", ["D1"]]})
         for call in self.db.sql.call_args_list:
             self.assertIn("IN ('Active', 'Completed')", call.args[0])
-            self.assertNotIn("session_started_at", call.args[0])
+            self.assertIn("session_started_at", call.args[0])
+            self.assertIn("start", call.args[1])
+            self.assertIn("end", call.args[1])
         self.assertNotIn("JSON_MERGE_PRESERVE", self.db.sql.call_args_list[2].args[0])
 
     def test_empty_options_do_not_list_all_master_records(self):
         self.db.sql.return_value = []
         self.assertEqual(report.options(), dict(companies=[], devices=[], statuses=[], bookings=[], orders=[]))
         frappe.get_all.assert_not_called()
+
+    def test_options_scope_only_applies_company_to_booking_and_po_values(self):
+        self.db.sql.return_value = []
+        report.options(from_date="2026-12-01", to_date="2026-12-03", company="C1")
+        calls = self.db.sql.call_args_list
+        self.assertNotIn("s.company =", calls[0].args[0])
+        for call in calls[1:]:
+            self.assertIn("s.company = %(company)s", call.args[0])
+            self.assertEqual(call.args[1]["company"], "C1")
 
     def test_date_bounds_vietnam_and_invalid(self):
         self.assertEqual(report.date_bounds("2026-11-01", "2026-11-12"),
@@ -107,7 +123,7 @@ class ReportingTests(unittest.TestCase):
     def test_summary_separates_sessions_and_hides_active_scan_metrics(self):
         self.db.sql.side_effect = [[types.SimpleNamespace(session="S1",orders='["PO1"]'),
                                    types.SimpleNamespace(session="S2",orders='["PO1", "PO2"]')],
-                                  [types.SimpleNamespace(session="S1",n=2)]]
+                                  [], [types.SimpleNamespace(session="S1",n=2)]]
         frappe.get_all.side_effect = [[types.SimpleNamespace(name="C1",company_name="Company")],
                                      [types.SimpleNamespace(name="D1",device_name="Device")]]
         rows = report.summaries([record(),record(name="S2",status="Active")])
@@ -117,7 +133,7 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(rows[1]["plannedItems"],10)
         self.assertEqual(rows[1]["scannedItems"],8)
         self.assertEqual(rows[1]["metalChecked"],7)
-        self.assertIn("GROUP BY session, booking_id, order_no, do_no, disp_pack_num",self.db.sql.call_args.args[0])
+        self.assertIn("GROUP BY session, booking_id, order_no, do_no, disp_pack_num",self.db.sql.call_args_list[2].args[0])
 
     def test_detail_uses_frozen_payload_missing_fields_and_100_row_page(self):
         frappe.get_doc.return_value = record()
@@ -153,9 +169,18 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(result["total"], 201)
         calls = self.db.sql.call_args_list
         for key in ("session", "box", "item", "metal"):
-            self.assertEqual(calls[0].args[1][key], calls[2].args[1][key])
-        self.assertEqual(calls[2].args[1]["offset"], 100)
-        self.assertEqual(calls[2].args[1]["limit"], 100)
+            self.assertEqual(calls[0].args[1][key], calls[1].args[1][key])
+        self.assertEqual(calls[1].args[1]["offset"], 100)
+        self.assertEqual(calls[1].args[1]["limit"], 100)
+
+    def test_detail_page_can_reuse_summary_and_filter_choices(self):
+        frappe.get_doc.return_value = record()
+        self.db.count.return_value = 8
+        with patch.object(report, "summaries", side_effect=AssertionError("summary recomputed")):
+            result = report.detail("S1", page=2, include_summary=0, include_filter_options=0)
+        self.assertNotIn("session", result)
+        self.assertNotIn("filterOptions", result)
+        self.db.sql.assert_not_called()
 
     def test_po_fallback_uses_saved_details_and_legacy_summaries(self):
         expression = report.stored_orders_sql("b.payload")

@@ -54,6 +54,7 @@ def ensure_indexes():
         ("RFID Scan Session", ["device"], "fg_rfid_session_device"),
         ("RFID Session Photo", ["device"], "fg_rfid_photo_device"),
         ("RFID Scan Detail", ["session", "booking_id", "order_no"], "fg_rfid_options_scan"),
+        ("RFID Scan Detail", ["session", "booking_id", "order_no", "do_no", "disp_pack_num"], "fg_rfid_report_boxes"),
     )
     for doctype, fields, index_name in indexes:
         if frappe.db.exists("DocType", doctype):

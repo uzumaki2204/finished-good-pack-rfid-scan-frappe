@@ -1,8 +1,11 @@
 """Read-only SOAP booking source used by the RFID tablet."""
 
+import copy
 import re
 import time
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from datetime import datetime
 from urllib.parse import urlparse, urlunparse
 from xml.etree import ElementTree as ET
@@ -12,6 +15,7 @@ import requests
 
 from finished_good_pack_rfid_scan.errors import RfidError
 from finished_good_pack_rfid_scan.plan import key, resolve_booking, text, snapshot_version
+from finished_good_pack_rfid_scan import start_metrics
 
 
 SOAP = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -101,6 +105,8 @@ def _sanitize_xml(raw):
 
 
 def _soap_call(account, operation, envelope):
+    metrics = start_metrics.current()
+    started = time.perf_counter()
     try:
         response = requests.post(
             _service_url(account.service_url),
@@ -111,20 +117,29 @@ def _soap_call(account, operation, envelope):
         response.raise_for_status()
     except requests.RequestException:
         raise RfidError("error.soap_connection", 502) from None
+    finally:
+        if metrics:
+            metrics.soap_time(operation, "network_ms", start_metrics.elapsed(started))
+    started = time.perf_counter()
     try:
         xml_text = _sanitize_xml(response.text).lstrip("\ufeff")
         xml_text = _XML_DECLARATION.sub("", xml_text, count=1)
         root = ET.fromstring(xml_text)
     except ET.ParseError as error:
-        frappe.log_error(
-            title=message("diagnostic.soap_operation", operation=operation),
-            message=(f"{type(error).__name__}: {error}; "
-                     f"content_type={response.headers.get('Content-Type', '')}; "
-                     f"response_bytes={len(response.content)}"),
-        )
+        try:
+            frappe.log_error(
+                title=message("diagnostic.soap_operation", operation=operation),
+                message=(f"{type(error).__name__}: {error}; "
+                         f"content_type={response.headers.get('Content-Type', '')}; "
+                         f"response_bytes={len(response.content)}"),
+            )
+        except Exception:
+            pass  # A SOAP worker has no Frappe request-local logger.
         raise RfidError("error.soap_response", 502) from None
     if _first(root, "Fault") is not None:
         raise RfidError("error.soap_result", 502)
+    if metrics:
+        metrics.soap_time(operation, "parse_ms", start_metrics.elapsed(started))
     return root
 
 
@@ -189,6 +204,8 @@ def _booking_page(account, booking_id, page_number):
         _child(page, name, value)
     _child(action, "strError")
     response = _soap_call(account, "QueryBookingDividPage", envelope)
+    if start_metrics.current():
+        start_metrics.current().page("QueryBookingDividPage")
     if not _yes(response, "QueryBookingDividPageResult"):
         raise RfidError("error.soap_result", 502)
     bookings = [{
@@ -206,6 +223,8 @@ def _booking_details(account, booking_id):
     envelope, action = _envelope("QueryBookingDetail")
     _child(action, "bookingID", booking_id)
     response = _soap_call(account, "QueryBookingDetail", envelope)
+    if start_metrics.current():
+        start_metrics.current().page("QueryBookingDetail")
     result = _first(response, "QueryBookingDetailResult")
     if result is None:
         raise RfidError("error.soap_result", 502)
@@ -234,6 +253,8 @@ def _pack_page(account, do_no, sample_code, page_number):
     _child(page, "CurrentPageNumber", page_number)
     _child(action, "strError")
     response = _soap_call(account, "GetPackListByPage", envelope)
+    if start_metrics.current():
+        start_metrics.current().page("GetPackListByPage")
     if not _yes(response, "GetPackListByPageResult"):
         raise RfidError("error.soap_result", 502)
     packs = [{
@@ -263,9 +284,11 @@ def _pack_details(account, soap_user, pack):
                         ("OrderNo", pack["orderNo"]), ("DONo", pack["doNo"]),
                         ("SetCode", pack["setCode"])):
         _child(model, name, value)
-    action.append(soap_user)
+    action.append(copy.deepcopy(soap_user))
     _child(action, "strError")
     response = _soap_call(account, "GetPackDetailList", envelope)
+    if start_metrics.current():
+        start_metrics.current().page("GetPackDetailList")
     if not _yes(response, "GetPackDetailListResult"):
         raise RfidError("error.soap_result", 502)
     return [{
@@ -346,7 +369,11 @@ def preload_booking(company, booking_id):
 
 def refresh_booking(company, booking_id, full=False, previous=None):
     """Server-only Redis cache; expiry safely falls back to a complete read."""
+    metrics = start_metrics.current()
+    started = time.perf_counter()
     account, password, booking, sources, packs = _booking_sources(company, booking_id)
+    if metrics:
+        metrics.add("soap_sources_ms", start_metrics.elapsed(started))
     cache_key = "rfid:refresh:v1:" + snapshot_version({"company": company, "booking": booking["innerBookingId"]})
     cached = frappe.cache.get_value(cache_key) or {}
     now = time.time()
@@ -357,9 +384,13 @@ def refresh_booking(company, booking_id, full=False, previous=None):
     entries, details = {}, {}
     soap_user = None
     calls = 0
+    source_index = defaultdict(list)
+    for source in sources:
+        source_index[(key(source.get("orderNo")), key(source.get("doNo")), key(source.get("usedPackNum")))].append(source)
+    reads = []
+    started = time.perf_counter()
     for pack_id, pack in sorted(packs.items()):
-        relevant = [row for row in sources if (key(row.get("orderNo")), key(row.get("doNo")), key(row.get("usedPackNum"))) ==
-                    (key(pack.get("orderNo")), key(pack.get("doNo")), key(pack.get("dispPackNum")))]
+        relevant = source_index[(key(pack.get("orderNo")), key(pack.get("doNo")), key(pack.get("dispPackNum")))]
         signature = snapshot_version({"pack": pack, "sources": relevant})
         old = old_packs.get(pack_id, {})
         rows = old.get("details", [])
@@ -367,13 +398,48 @@ def refresh_booking(company, booking_id, full=False, previous=None):
         expected = int(pack.get("qtyPerSet") or 0)
         incomplete = not rows or any(not text(row.get("rfid")) for row in rows) or (expected > 0 and len(rows) < expected)
         if full or signature != old.get("signature") or incomplete:
-            if soap_user is None:
-                soap_user = _login(account, password)
-            rows = _pack_details(account, soap_user, pack)
-            calls += 1
-        details[pack_id] = rows
+            reads.append((pack_id, pack))
+        else:
+            details[pack_id] = rows
         entries[pack_id] = {"signature": signature, "details": rows}
+    if metrics:
+        metrics.add("detail_selection_ms", start_metrics.elapsed(started))
+        metrics.count("cartons", len(packs))
+        metrics.count("cache_reused", len(packs) - len(reads))
+    if reads:
+        started = time.perf_counter()
+        soap_user = _login(account, password)
+        if metrics:
+            metrics.add("soap_login_ms", start_metrics.elapsed(started))
+        started = time.perf_counter()
+        if full and len(reads) > 1:
+            # Every carton is freshly read; only independent SOAP waits overlap.
+            executor = ThreadPoolExecutor(max_workers=4)
+            try:
+                pending = [(pack_id, executor.submit(copy_context().run, _pack_details, account, soap_user, pack))
+                           for pack_id, pack in reads]
+                for pack_id, future in pending:
+                    rows = future.result()
+                    details[pack_id] = rows
+                    entries[pack_id]["details"] = rows
+                    calls += 1
+            finally:
+                executor.shutdown(wait=True, cancel_futures=True)
+        else:
+            for pack_id, pack in reads:
+                rows = _pack_details(account, soap_user, pack)
+                details[pack_id] = rows
+                entries[pack_id]["details"] = rows
+                calls += 1
+        if metrics:
+            metrics.add("soap_details_ms", start_metrics.elapsed(started))
+    started = time.perf_counter()
     result = resolve_booking(company, booking, sources, list(packs.values()), details, _market)
+    if metrics:
+        metrics.add("plan_ms", start_metrics.elapsed(started))
     # Cache only after the entire ERP read succeeds. Never expose these source rows to devices.
+    started = time.perf_counter()
     frappe.cache.set_value(cache_key, {"packs": entries, "full_at": now if full else cached.get("full_at", 0)}, expires_in_sec=1800)
+    if metrics:
+        metrics.add("cache_write_ms", start_metrics.elapsed(started))
     return result, {"fullCheck": full, "checkedAtUtc": datetime.now().astimezone().isoformat(), "detailCalls": calls}

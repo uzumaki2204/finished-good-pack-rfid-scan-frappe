@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import time as monotonic_time
 import uuid
 from collections import defaultdict
 from datetime import datetime, time, timedelta, timezone
@@ -22,6 +23,7 @@ from finished_good_pack_rfid_scan.plan import (
 )
 from finished_good_pack_rfid_scan.soap import preload_booking
 from finished_good_pack_rfid_scan import scan_storage
+from finished_good_pack_rfid_scan import start_metrics
 
 
 SESSION = "RFID Scan Session"
@@ -189,9 +191,9 @@ def _card(session, bookings=None, scans=None):
     }
 
 
-def _details(session):
-    bookings = _load_bookings(session.name)
-    scans = _load_scans(session.name)
+def _details(session, bookings=None, scans=None):
+    bookings = bookings if bookings is not None else _load_bookings(session.name)
+    scans = scans if scans is not None else _load_scans(session.name)
     result = _card(session, bookings, scans)
     scan_ids = {(scan["bookingId"], scan["finishedGoodPackDetailId"]) for scan in scans}
     purchase_orders = defaultdict(lambda: {"plannedItemCount": 0, "scannedItemCount": 0, "boxes": set()})
@@ -268,19 +270,32 @@ def preview_conflicts(device_id, booking_ids):
 
 
 def start_session(device_id, booking_ids, vehicle="", driver="", confirm_conflicts=False):
+    metrics = start_metrics.current()
+    started = monotonic_time.perf_counter()
     device = approved_device(device_id)
     requested = _booking_ids(booking_ids)
+    if metrics:
+        metrics.add("authorize_ms", start_metrics.elapsed(started))
     preloaded = []
     seen = set()
+    started = monotonic_time.perf_counter()
     for booking_id in requested:
         booking = preload_booking(device.company, booking_id)
         if key(booking["bookingId"]) not in seen:
             seen.add(key(booking["bookingId"]))
             preloaded.append(booking)
+    if metrics:
+        metrics.add("preload_ms", start_metrics.elapsed(started))
+        metrics.count("bookings", len(preloaded))
+        metrics.count("rfids", sum(len(row.get("items", [])) for row in preloaded))
+    started = monotonic_time.perf_counter()
     frappe.db.sql("SELECT name FROM `tabCompany` WHERE name=%s FOR UPDATE", (device.company,))
     conflicts = preview_conflicts(device_id, [row["bookingId"] for row in preloaded])["sessions"]
     if conflicts and not confirm_conflicts:
         raise RfidError("error.session_conflict", 409)
+    if metrics:
+        metrics.add("conflict_ms", start_metrics.elapsed(started))
+    started = monotonic_time.perf_counter()
     session_id = str(uuid.uuid4())
     session = frappe.get_doc({
         "doctype": SESSION, "session_id": session_id,
@@ -289,10 +304,22 @@ def start_session(device_id, booking_ids, vehicle="", driver="", confirm_conflic
         "session_started_at": _utc_db(), "booking_ids_json": _json([row["bookingId"] for row in preloaded]),
         "planned_item_count": 0, "planned_box_count": 0,
     }).insert(ignore_permissions=True)
+    if metrics:
+        metrics.add("session_insert_ms", start_metrics.elapsed(started))
+    started = monotonic_time.perf_counter()
     for booking in preloaded:
         _save_snapshot(session, booking)
+    if metrics:
+        metrics.add("snapshot_save_ms", start_metrics.elapsed(started))
+    started = monotonic_time.perf_counter()
     _update_counts(session, preloaded)
-    return {"session": _details(session), "preloadedBookings": preloaded}
+    if metrics:
+        metrics.add("session_counts_ms", start_metrics.elapsed(started))
+    started = monotonic_time.perf_counter()
+    result = {"session": _details(session, bookings=preloaded, scans=[])}
+    if metrics:
+        metrics.add("response_build_ms", start_metrics.elapsed(started))
+    return result
 
 
 def create_session(device_id, vehicle="", driver=""):

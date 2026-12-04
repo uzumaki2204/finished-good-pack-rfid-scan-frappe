@@ -5,6 +5,7 @@ from datetime import date, datetime, time, timedelta, timezone
 import frappe
 
 from finished_good_pack_rfid_scan import photos, service, scan_storage
+from finished_good_pack_rfid_scan.i18n import message
 
 ROLES = {"System Manager", "RFID Report Manager"}
 VN = timezone(timedelta(hours=7))
@@ -29,16 +30,16 @@ def can_open():
 
 def authorize():
     if not can_open():
-        frappe.throw("Bạn không có quyền xem báo cáo RFID.", frappe.PermissionError)
+        frappe.throw(message("report.access_denied"), frappe.PermissionError)
 
 
 def session_record(session_id):
     authorize()
     if not session_id or not frappe.db.exists(service.SESSION, session_id):
-        frappe.throw("Không tìm thấy phiên.", frappe.DoesNotExistError)
+        frappe.throw(message("report.session_missing"), frappe.DoesNotExistError)
     record = frappe.get_doc(service.SESSION, session_id)
     if record.status not in ("Active", "Completed"):
-        frappe.throw("Không tìm thấy phiên.", frappe.DoesNotExistError)
+        frappe.throw(message("report.session_missing"), frappe.DoesNotExistError)
     return record
 
 
@@ -49,7 +50,7 @@ def page_number(value):
             raise ValueError
         return result
     except (ValueError, TypeError):
-        frappe.throw("Trang không hợp lệ.", frappe.ValidationError)
+        frappe.throw(message("report.page_invalid"), frappe.ValidationError)
 
 
 def date_bounds(from_date=None, to_date=None):
@@ -62,7 +63,7 @@ def date_bounds(from_date=None, to_date=None):
         return tuple(datetime.combine(day, time.min, VN).astimezone(timezone.utc).replace(tzinfo=None)
                      for day in (start, end + timedelta(days=1)))
     except (ValueError, TypeError, OverflowError):
-        frappe.throw("Khoảng ngày không hợp lệ.", frappe.ValidationError)
+        frappe.throw(message("report.date_invalid"), frappe.ValidationError)
 
 
 def decode(value, default):
@@ -77,7 +78,7 @@ def where_clause(filters):
         value = filters.get(field)
         if value:
             if field == "status" and value not in ("Active", "Completed"):
-                frappe.throw("Trạng thái không hợp lệ.", frappe.ValidationError)
+                frappe.throw(message("report.status_invalid"), frappe.ValidationError)
             clauses.append(f"s.{field} = %({field})s")
             args[field] = value
     if filters.get("booking"):
@@ -96,11 +97,15 @@ def summaries(rows):
     plans = frappe.db.sql(f"""SELECT session, booking_id,
         {stored_orders_sql()} AS orders
         FROM `tabRFID Booking Snapshot` WHERE session IN %(names)s
-        UNION SELECT session, booking_id, JSON_ARRAY(order_no) AS orders
-        FROM `tabRFID Scan Detail` WHERE session IN %(names)s AND COALESCE(order_no, '') != ''""", {"names": names}, as_dict=True)
+        """, {"names": names}, as_dict=True)
     orders = {}
     for plan in plans:
         orders.setdefault(plan.session, set()).update(stored_orders(plan.orders))
+    scan_orders = frappe.db.sql("""SELECT DISTINCT session, order_no FROM `tabRFID Scan Detail`
+        WHERE session IN %(names)s AND order_no IS NOT NULL AND order_no != ''""",
+        {"names": names}, as_dict=True)
+    for row in scan_orders:
+        orders.setdefault(row.session, set()).add(row.order_no)
     # GROUP BY the full tuple; concatenating identifiers can collide or drop NULLs.
     boxes = frappe.db.sql("""SELECT session, COUNT(*) AS n FROM (
         SELECT session, booking_id, order_no, do_no, disp_pack_num
@@ -108,7 +113,8 @@ def summaries(rows):
         GROUP BY session, booking_id, order_no, do_no, disp_pack_num
         ) distinct_boxes GROUP BY session""", {"names": names}, as_dict=True)
     counts = {row.session: row.n for row in boxes}
-    companies = {row.name: row.company_name for row in frappe.get_all("Company", fields=["name", "company_name"])}
+    companies = {row.name: row.company_name for row in frappe.get_all("Company",
+        filters={"name": ["in", list({row.company for row in rows})]}, fields=["name", "company_name"])}
     devices = {row.name: row.device_name for row in frappe.get_all("Factory Device", filters={"name": ["in", list({row.device for row in rows})]}, fields=["name", "device_name"])}
     result = []
     for row in rows:
@@ -127,18 +133,21 @@ def summaries(rows):
 
 
 @frappe.whitelist(methods=["GET"])
-def options():
+def options(from_date=None, to_date=None, company=None, device=None, status=None):
     authorize()
-    sessions = frappe.db.sql("""SELECT DISTINCT company, device, status
-        FROM `tabRFID Scan Session` WHERE status IN ('Active', 'Completed')""", as_dict=True)
+    where, args = where_clause(dict(from_date=from_date, to_date=to_date,
+                                    company=company, device=device, status=status))
+    base_where, base_args = where_clause(dict(from_date=from_date, to_date=to_date))
+    sessions = frappe.db.sql(f"SELECT DISTINCT s.company, s.device, s.status FROM `tabRFID Scan Session` s WHERE {base_where}",
+                             base_args, as_dict=True)
     company_ids = sorted({row.company for row in sessions if row.company})
-    device_ids = sorted({row.device for row in sessions if row.device})
+    device_ids = sorted({row.device for row in sessions if row.device and (not company or row.company == company)})
     snapshots = frappe.db.sql(f"""SELECT b.booking_id, {stored_orders_sql('b.payload')} AS orders
         FROM `tabRFID Booking Snapshot` b INNER JOIN `tabRFID Scan Session` s ON s.name=b.session
-        WHERE s.status IN ('Active', 'Completed')""", as_dict=True)
-    scans = frappe.db.sql("""SELECT DISTINCT d.booking_id, d.order_no
+        WHERE {where}""", args, as_dict=True)
+    scans = frappe.db.sql(f"""SELECT DISTINCT d.booking_id, d.order_no
         FROM `tabRFID Scan Detail` d INNER JOIN `tabRFID Scan Session` s ON s.name=d.session
-        WHERE s.status IN ('Active', 'Completed') AND d.order_no IS NOT NULL AND d.order_no != ''""", as_dict=True)
+        WHERE {where} AND d.order_no IS NOT NULL AND d.order_no != ''""", args, as_dict=True)
     bookings = {row.booking_id for rows in (snapshots, scans) for row in rows if row.booking_id}
     orders = {po for row in snapshots for po in stored_orders(row.orders)}
     orders.update(str(row.order_no).strip() for row in scans
@@ -167,20 +176,24 @@ def overview(from_date=None, to_date=None, company=None, device=None, status=Non
 
 
 @frappe.whitelist(methods=["GET"])
-def detail(session_id, page=1, box=None, item=None, market=None, color=None, size=None, metal=None, booking=None, po=None, page_size=100):
+def detail(session_id, page=1, box=None, item=None, market=None, color=None, size=None, metal=None, booking=None, po=None, page_size=100, include_filter_options=1, include_summary=1):
     record = session_record(session_id)
     page_size = page_number(page_size)
     if page_size not in (25, 50, 100, 200, 500):
-        frappe.throw("Số dòng mỗi trang không hợp lệ.", frappe.ValidationError)
+        frappe.throw(message("report.page_size_invalid"), frappe.ValidationError)
     page = page_number(page)
     filters = dict(box=box, item=item, market=market, color=color, size=size, metal=metal, booking=booking, po=po)
     where, args = detail_where(record.name, filters)
     total = frappe.db.sql(f"SELECT COUNT(*) FROM `tabRFID Scan Detail` WHERE {where}", args)[0][0] if any(v not in (None, "") for v in filters.values()) else frappe.db.count(service.SCAN, {"session": record.name})
-    expressions = ", ".join(f"{expr} AS `{key}`" for key, expr in DETAIL_FILTERS.items())
-    choices = frappe.db.sql(f"SELECT DISTINCT {expressions} FROM `tabRFID Scan Detail` WHERE session=%s", (record.name,), as_dict=True)
-    return {"session": summaries([record])[0], "items": scan_items(record.name, (page - 1) * page_size, page_size, filters),
-            "total": total, "page": page, "pageSize": page_size,
-            "filterOptions": {key: sorted({str(row[key]) for row in choices if row[key] not in (None, "")}) for key in DETAIL_FILTERS}}
+    result = {"items": scan_items(record.name, (page - 1) * page_size, page_size, filters),
+              "total": total, "page": page, "pageSize": page_size}
+    if str(include_summary) == "1":
+        result["session"] = summaries([record])[0]
+    if str(include_filter_options) == "1":
+        expressions = ", ".join(f"{expr} AS `{key}`" for key, expr in DETAIL_FILTERS.items())
+        choices = frappe.db.sql(f"SELECT DISTINCT {expressions} FROM `tabRFID Scan Detail` WHERE session=%s", (record.name,), as_dict=True)
+        result["filterOptions"] = {key: sorted({str(row[key]) for row in choices if row[key] not in (None, "")}) for key in DETAIL_FILTERS}
+    return result
 
 
 DETAIL_FILTERS = {
@@ -201,7 +214,7 @@ def detail_where(session_id, filters=None):
         if field not in DETAIL_FILTERS or value in (None, ""):
             continue
         if field == "metal" and value not in ("Y", "N"):
-            frappe.throw("Trạng thái rà kim không hợp lệ.", frappe.ValidationError)
+            frappe.throw(message("report.metal_invalid"), frappe.ValidationError)
         clauses.append(f"{DETAIL_FILTERS[field]}=%({field})s")
         args[field] = str(value)
     return " AND ".join(clauses), args
@@ -247,10 +260,10 @@ def photo_content(session_id, photo_id, thumbnail=None):
     session_record(session_id)
     photo = frappe.get_doc(photos.DOCTYPE, photo_id)
     if photo.session != session_id or photo.deleted:
-        frappe.throw("Không tìm thấy ảnh.", frappe.DoesNotExistError)
+        frappe.throw(message("report.photo_missing"), frappe.DoesNotExistError)
     file = frappe.get_doc("File", photo.thumbnail_file if str(thumbnail) == "1" else photo.image_file)
     if not file.is_private or file.attached_to_doctype != photos.DOCTYPE or file.attached_to_name != photo.name:
-        frappe.throw("Không tìm thấy ảnh.", frappe.DoesNotExistError)
+        frappe.throw(message("report.photo_missing"), frappe.DoesNotExistError)
     from werkzeug.wrappers import Response
 
     return Response(file.get_content(), mimetype="image/webp", headers={

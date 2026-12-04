@@ -26,12 +26,13 @@ html.rfid-scan-page,html.rfid-scan-page body { overscroll-behavior-y:none; }
 #rfid-app .frappe-card { background:var(--rfid-bg); color:var(--rfid-text); box-shadow:none; }
 #rfid-app #session-view > .frappe-card:first-child { padding:8px 12px!important; margin:0!important; border:0; }
 #rfid-app #session-summary { margin-bottom:0!important; }
-#rfid-app #session-summary .alert { border:0; border-radius:13px; color:#fff; min-height:62px; padding:9px 4px!important; }
+#rfid-app #session-summary > .col-4 { min-width:0; }
+#rfid-app #session-summary .alert { display:flex; flex-direction:column; justify-content:center; border:0; border-radius:13px; color:#fff; min-height:62px; padding:9px 4px!important; overflow:hidden; container-type:inline-size; }
 #rfid-app #session-summary .alert-info { background:linear-gradient(120deg,#09addc,#2464ec); }
 #rfid-app #session-summary .alert-success { background:linear-gradient(120deg,#0ab789,#009b76); }
 #rfid-app #session-summary .alert-warning { background:linear-gradient(120deg,#ff8013,#e38b00); }
 #rfid-app #session-summary small { color:#fff!important; font-weight:650; font-size:12px; }
-#rfid-app #session-summary strong { font-size:25px; line-height:1.15; color:#fff; font-weight:800; }
+#rfid-app #session-summary strong { font-size:clamp(13px,4.2vw,21px); font-size:clamp(13px,14cqi,21px); line-height:1.15; letter-spacing:-.03em; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; color:#fff; font-weight:800; }
 #rfid-app #session-warnings { margin:8px 0 0; padding:8px 10px; min-height:0; border:1px solid #fecaca; border-left:3px solid #dc2626; border-radius:8px; background:#fff1f2; color:#b91c1c; font-size:12px; font-weight:600; line-height:1.45; overflow-wrap:anywhere; }
 #rfid-app #session-warnings p { margin:0; }
 #rfid-app #session-warnings p + p { margin-top:4px; }
@@ -67,7 +68,7 @@ html.rfid-scan-page,html.rfid-scan-page body { overscroll-behavior-y:none; }
 #rfid-app #notice { margin:8px; padding:9px 12px; border-radius:11px; font-size:13px; overflow-wrap:anywhere; }
 #rfid-app #device-view,#rfid-app #home-view { padding:12px; }
 #rfid-app .modal-content { background:var(--rfid-bg); color:var(--rfid-text); }
-@media(max-width:359px) { #rfid-app header { padding:8px; } #rfid-app header > div:last-child { gap:4px; } #rfid-app header .btn,#rfid-app #network-status { width:32px; height:32px; } #rfid-app #toggle-scan { flex-basis:100px; } }
+@media(max-width:359px) { #rfid-app header { padding:8px; } #rfid-app header > div:last-child { gap:4px; } #rfid-app header .btn,#rfid-app #network-status { width:32px; height:32px; } #rfid-app #toggle-scan { flex-basis:100px; } #rfid-app #session-summary .alert { padding:8px 3px!important; } }
 /* Setup, history and device screens share the reference application's cards. */
 #rfid-app[data-view=home-view] > .row > div,#rfid-app[data-view=device-view] > .row > div { background:transparent; }
 #rfid-app[data-view=home-view] header,#rfid-app[data-view=device-view] header { background:transparent; border:0; padding:20px 18px 12px; }
