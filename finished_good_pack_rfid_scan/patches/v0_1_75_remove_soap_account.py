@@ -9,16 +9,8 @@ DOCTYPE = "RFID SOAP Account"
 def execute():
     doctype_exists = frappe.db.exists("DocType", DOCTYPE)
     if frappe.db.table_exists(DOCTYPE):
-        if doctype_exists:
-            for name in frappe.get_all(DOCTYPE, pluck="name"):
-                frappe.delete_doc(
-                    DOCTYPE,
-                    name,
-                    ignore_permissions=True,
-                    force=True,
-                    delete_permanently=True,
-                )
-
+        # The controller has been removed from the app. Drop its data table
+        # directly so migration never tries to import that controller.
         frappe.db.sql("DROP TABLE IF EXISTS `tabRFID SOAP Account`")
 
     # Password fields are stored separately from the DocType table.
