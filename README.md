@@ -30,6 +30,7 @@ Không đưa thông tin đăng nhập SOAP, SQL hoặc SSH vào GitHub, OpenAPI 
 - Login SQL được cấu hình theo Company trong **RFID SQL Account**. Khi `enabled=1`, SQL là nguồn chính cho pack/RFID; lỗi SQL sẽ báo lỗi và không tự chuyển sang SOAP. Tắt cấu hình SQL để quay lại SOAP cũ.
 - Cài dependency Python `pyodbc>=5.3,<6` cùng app và cài Microsoft ODBC Driver 17 hoặc 18 trên **máy chủ Frappe**. Với Linux, cài package driver theo hướng dẫn [Microsoft](https://learn.microsoft.com/en-us/sql/connect/odbc/linux/installing-the-microsoft-odbc-driver-for-sql-server-on-linux). Máy chủ Frappe cũng cần network route tới SQL Server.
 - Cấp login chuyên dụng quyền `SELECT` trên các bảng/views nguồn, không cấp quyền ghi hoặc role quản trị. Kết nối bật `ApplicationIntent=ReadOnly` và `Encrypt=yes`; không bỏ qua kiểm tra chứng thư mặc định.
+- Từ bản `0.1.72`, trên form **RFID SQL Account**, bấm **Actions → Test Connection** trước khi Save. Nút kiểm tra các trường chưa lưu, quyền đọc/ghi và schema truy vấn; mật khẩu chỉ được gửi bằng POST để kiểm tra, không lưu trong thao tác này.
 
 Nếu Desk chưa hiện biểu tượng, kiểm tra **Installed Apps** của đúng site trong Pilot. App phải có tên `finished_good_pack_rfid_scan` và trang `/finished-good-pack-rfid-scan` phải mở được. Nếu API báo `App finished_good_pack_rfid_scan is not installed`, hãy dùng bước **Install App** trên site; thao tác **Update App** trên bench chưa đủ.
 

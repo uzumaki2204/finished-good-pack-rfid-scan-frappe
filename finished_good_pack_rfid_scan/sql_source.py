@@ -2,10 +2,13 @@
 
 from datetime import datetime
 import time
+import uuid
+from types import SimpleNamespace
 
 import frappe
 
 from finished_good_pack_rfid_scan.errors import RfidError
+from finished_good_pack_rfid_scan.i18n import message
 from finished_good_pack_rfid_scan.plan import resolve_booking
 from finished_good_pack_rfid_scan import start_metrics
 
@@ -147,6 +150,49 @@ def _connect(account, password):
         return connection
     except pyodbc.Error:
         raise RfidError("error.sql_connection", 502) from None
+
+
+def test_connection(server, database, username, password, driver="ODBC Driver 18 for SQL Server",
+                    trust_server_certificate=0):
+    """Test unsaved SQL credentials and source permissions without saving them."""
+    if not (frappe.has_permission("RFID SQL Account", "create")
+            or frappe.has_permission("RFID SQL Account", "write")):
+        frappe.throw(message("error.sql_test_forbidden"), frappe.PermissionError)
+
+    required = (server, database, username, password)
+    if any(not isinstance(value, str) or not value.strip() for value in required):
+        return {"success": False, "message": message("error.sql_test_fields")}
+    if any(len(value) > limit for value, limit in ((server, 255), (database, 128),
+                                                    (username, 128), (password, 1024))):
+        return {"success": False, "message": message("error.sql_test_fields")}
+    if not isinstance(driver, str) or driver not in DRIVERS:
+        return {"success": False, "message": message("error.sql_driver_invalid")}
+
+    trust_certificate = trust_server_certificate in (1, True, "1", "true", "True")
+    account = SimpleNamespace(
+        server=server,
+        database=database,
+        username=username,
+        driver=driver,
+        trust_server_certificate=trust_certificate,
+    )
+    connection = None
+    try:
+        connection = _connect(account, password)
+        cursor = connection.cursor()
+        _assert_read_only(cursor)
+        probe_booking_id = "__rfid_sql_connection_test__" + uuid.uuid4().hex
+        cursor.execute(BOOKING_QUERY, probe_booking_id)
+        cursor.fetchone()
+    except RfidError as error:
+        return {"success": False, "message": str(error)}
+    except Exception:
+        return {"success": False, "message": message("error.sql_query")}
+    finally:
+        if connection is not None:
+            connection.close()
+
+    return {"success": True, "message": message("success.sql_connection_test")}
 
 
 def load_booking(company, booking, sources, market_lookup, configured=None):
