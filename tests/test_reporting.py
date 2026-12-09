@@ -60,8 +60,9 @@ class ReportingTests(unittest.TestCase):
 
     def test_options_only_include_sessions_in_selected_date_range(self):
         self.db.sql.side_effect = [
-            [types.SimpleNamespace(company="C1", device="D1", status="Completed")],
-            [types.SimpleNamespace(booking_id="B1", orders='["PO1", "PO1"]')],
+            [types.SimpleNamespace(name="S1", company="C1", device="D1", status="Completed")],
+            [types.SimpleNamespace(session="S1", booking_id="B1", orders='["PO1", "PO1"]'),
+             types.SimpleNamespace(session="S1", booking_id="B2", orders='[]')],
             [types.SimpleNamespace(booking_id="B2", order_no="PO2"),
              types.SimpleNamespace(booking_id="B1", order_no="PO1")],
         ]
@@ -70,13 +71,13 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(result["orders"], ["PO1", "PO2"])
         self.assertEqual(result["statuses"], ["Completed"])
         calls = frappe.get_all.call_args_list
-        self.assertEqual(calls[0].kwargs["filters"], {"name": ["in", ["C1"]]})
+        self.assertEqual(calls[0].kwargs["filters"], {"name": ["in", ["C1"]], "contract_management_only": 0})
         self.assertEqual(calls[1].kwargs["filters"], {"name": ["in", ["D1"]]})
-        for call in self.db.sql.call_args_list:
-            self.assertIn("IN ('Active', 'Completed')", call.args[0])
-            self.assertIn("session_started_at", call.args[0])
-            self.assertIn("start", call.args[1])
-            self.assertIn("end", call.args[1])
+        self.assertIn("session_started_at", self.db.sql.call_args_list[0].args[0])
+        self.assertEqual(self.db.sql.call_args_list[1].args[1]["names"], ("S1",))
+        self.assertEqual(self.db.sql.call_args_list[2].args[1]["names"], ("S1",))
+        self.assertIn("FORCE INDEX (fg_rfid_options_scan)", self.db.sql.call_args_list[2].args[0])
+        self.assertNotIn("JOIN", self.db.sql.call_args_list[2].args[0])
         self.assertNotIn("JSON_MERGE_PRESERVE", self.db.sql.call_args_list[2].args[0])
 
     def test_empty_options_do_not_list_all_master_records(self):
@@ -84,14 +85,28 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(report.options(), dict(companies=[], devices=[], statuses=[], bookings=[], orders=[]))
         frappe.get_all.assert_not_called()
 
+    def test_options_reads_scans_in_bounded_session_batches(self):
+        sessions = [types.SimpleNamespace(name=f"S{number}", company="C1", device="D1", status="Completed")
+                    for number in range(101)]
+        self.db.sql.side_effect = [sessions, [], [], [], []]
+        report.options()
+        scan_calls = [call for call in self.db.sql.call_args_list
+                      if "FROM `tabRFID Scan Detail`" in call.args[0]]
+        self.assertEqual([len(call.args[1]["names"]) for call in scan_calls], [100, 1])
+
     def test_options_scope_only_applies_company_to_booking_and_po_values(self):
-        self.db.sql.return_value = []
+        self.db.sql.side_effect = [
+            [types.SimpleNamespace(name="S1", company="C1", device="D1", status="Completed"),
+             types.SimpleNamespace(name="S2", company="C2", device="D2", status="Completed")],
+            [types.SimpleNamespace(session="S1", booking_id="B1", orders='["PO1"]')],
+            [],
+        ]
         report.options(from_date="2026-12-01", to_date="2026-12-03", company="C1")
         calls = self.db.sql.call_args_list
         self.assertNotIn("s.company =", calls[0].args[0])
-        for call in calls[1:]:
-            self.assertIn("s.company = %(company)s", call.args[0])
-            self.assertEqual(call.args[1]["company"], "C1")
+        self.assertEqual(calls[1].args[1]["names"], ("S1",))
+        self.assertEqual(calls[2].args[1]["names"], ("S1",))
+        self.assertEqual(len(calls), 3)
 
     def test_date_bounds_vietnam_and_invalid(self):
         self.assertEqual(report.date_bounds("2026-11-01", "2026-11-12"),

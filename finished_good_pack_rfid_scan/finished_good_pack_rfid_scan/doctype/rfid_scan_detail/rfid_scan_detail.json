@@ -272,8 +272,8 @@
     {
       "role": "System Manager",
       "read": 1,
-      "report": 1,
-      "export": 1,
+      "report": 0,
+      "export": 0,
       "write": 1,
       "create": 1,
       "import": 1
@@ -281,8 +281,8 @@
     {
       "role": "RFID Scan Manager",
       "read": 1,
-      "report": 1,
-      "export": 1,
+      "report": 0,
+      "export": 0,
       "write": 1,
       "create": 1,
       "import": 1

@@ -137,3 +137,9 @@ Nút **In** ở tổng quan mở bản in cho toàn bộ kết quả của bộ 
 Bản xem trước có nút **In / Lưu PDF** dùng hộp thoại in của trình duyệt. Bố cục A4 ngang, tiêu đề, thông tin đầu trang và thứ tự cột theo hai sheet Excel mẫu; lặp tiêu đề bảng khi sang trang, không in menu/nút/ảnh.
 Phiên nhiều Booking có thêm cột Booking trong bảng chi tiết để phân biệt. Phiên Active vẫn ghi rõ chưa đồng bộ.
 API GET `finished_good_pack_rfid_scan.reporting.print_report` nhận `session_id` hoặc bộ lọc của overview (không nhận page), trả HTML riêng tư no-store, kiểm tra cùng role quản lý và chặn phiên Deleted.
+
+### Giới hạn đọc dữ liệu lớn
+
+- Danh sách Desk của `RFID Scan Detail` chỉ trả dữ liệu khi có bộ lọc `session` chính xác; API danh sách cùng DocType áp dụng điều kiện này và giới hạn tối đa 500 dòng/trang. Người quản trị vẫn có thể nhập và sửa bản ghi theo quyền hiện có.
+- Standard Data Export/Report của DocType được tắt. Xuất PDF qua báo cáo RFID cần `session_id`, cặp ngày `from_date`/`to_date`, hoặc Booking/PO chính xác. Mỗi site chỉ chạy một job xuất PDF RFID tại một thời điểm.
+- Các lựa chọn Booking/PO được đọc theo nhóm tối đa 100 phiên, dùng index `fg_rfid_options_scan` và hợp nhất dữ liệu snapshot với scan. Cập nhật app qua Pilot rồi chạy migrate để patch quyền trên site đã cài.

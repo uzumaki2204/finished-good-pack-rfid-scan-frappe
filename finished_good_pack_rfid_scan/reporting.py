@@ -9,6 +9,7 @@ from finished_good_pack_rfid_scan.i18n import message
 
 ROLES = {"System Manager", "RFID Report Manager"}
 VN = timezone(timedelta(hours=7))
+OPTION_SESSION_BATCH = 100
 
 
 def stored_orders_sql(payload="payload"):
@@ -90,6 +91,12 @@ def where_clause(filters):
     return " AND ".join(clauses), args
 
 
+def require_export_scope(session_id=None, **filters):
+    if session_id or (filters.get("from_date") and filters.get("to_date")) or filters.get("booking") or filters.get("po"):
+        return
+    frappe.throw(message("report.scope_required"), frappe.ValidationError)
+
+
 def summaries(rows):
     if not rows:
         return []
@@ -135,23 +142,31 @@ def summaries(rows):
 @frappe.whitelist(methods=["GET"])
 def options(from_date=None, to_date=None, company=None, device=None, status=None):
     authorize()
-    where, args = where_clause(dict(from_date=from_date, to_date=to_date,
-                                    company=company, device=device, status=status))
+    where_clause(dict(from_date=from_date, to_date=to_date,
+                      company=company, device=device, status=status))
     base_where, base_args = where_clause(dict(from_date=from_date, to_date=to_date))
-    sessions = frappe.db.sql(f"SELECT DISTINCT s.company, s.device, s.status FROM `tabRFID Scan Session` s WHERE {base_where}",
+    sessions = frappe.db.sql(f"SELECT s.name, s.company, s.device, s.status FROM `tabRFID Scan Session` s WHERE {base_where}",
                              base_args, as_dict=True)
     company_ids = sorted({row.company for row in sessions if row.company})
     device_ids = sorted({row.device for row in sessions if row.device and (not company or row.company == company)})
-    snapshots = frappe.db.sql(f"""SELECT b.booking_id, {stored_orders_sql('b.payload')} AS orders
-        FROM `tabRFID Booking Snapshot` b INNER JOIN `tabRFID Scan Session` s ON s.name=b.session
-        WHERE {where}""", args, as_dict=True)
-    scans = frappe.db.sql(f"""SELECT DISTINCT d.booking_id, d.order_no
-        FROM `tabRFID Scan Detail` d INNER JOIN `tabRFID Scan Session` s ON s.name=d.session
-        WHERE {where} AND d.order_no IS NOT NULL AND d.order_no != ''""", args, as_dict=True)
-    bookings = {row.booking_id for rows in (snapshots, scans) for row in rows if row.booking_id}
-    orders = {po for row in snapshots for po in stored_orders(row.orders)}
-    orders.update(str(row.order_no).strip() for row in scans
-                  if row.order_no is not None and str(row.order_no).strip())
+    selected = [row.name for row in sessions if (not company or row.company == company)
+                and (not device or row.device == device) and (not status or row.status == status)]
+    bookings, orders = set(), set()
+    for offset in range(0, len(selected), OPTION_SESSION_BATCH):
+        names = tuple(selected[offset:offset + OPTION_SESSION_BATCH])
+        snapshots = frappe.db.sql(f"""SELECT session, booking_id, {stored_orders_sql()} AS orders
+            FROM `tabRFID Booking Snapshot` WHERE session IN %(names)s""", {"names": names}, as_dict=True)
+        for row in snapshots:
+            if row.booking_id:
+                bookings.add(row.booking_id)
+            orders.update(stored_orders(row.orders))
+        scans = frappe.db.sql("""SELECT DISTINCT booking_id, order_no
+            FROM `tabRFID Scan Detail` FORCE INDEX (fg_rfid_options_scan)
+            WHERE session IN %(names)s AND order_no IS NOT NULL AND order_no != ''""",
+            {"names": names}, as_dict=True)
+        bookings.update(row.booking_id for row in scans if row.booking_id)
+        orders.update(str(row.order_no).strip() for row in scans
+                      if row.order_no is not None and str(row.order_no).strip())
     return {
         "companies": frappe.get_all("Company", filters={"name": ["in", company_ids], "contract_management_only": 0},
             fields=["name", "company_name"], order_by="company_name") if company_ids else [],
@@ -276,6 +291,7 @@ def print_report(session_id=None, from_date=None, to_date=None, company=None, de
                  status=None, booking=None, po=None, box=None, item=None, market=None, color=None, size=None, metal=None):
     """Authenticated print preview containing every matching row, never just the current page."""
     authorize()
+    require_export_scope(session_id, from_date=from_date, to_date=to_date, booking=booking, po=po)
     from finished_good_pack_rfid_scan.report_print import render
     from werkzeug.wrappers import Response
 

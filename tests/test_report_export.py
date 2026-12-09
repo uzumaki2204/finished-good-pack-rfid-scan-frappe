@@ -12,7 +12,7 @@ from finished_good_pack_rfid_scan import report_export
 
 class ReportExportTests(unittest.TestCase):
     def setUp(self):
-        self.db = types.SimpleNamespace(exists=lambda *_: True)
+        self.db = types.SimpleNamespace(exists=lambda _doctype, key: not isinstance(key, dict))
         self.user = "reporter@example.com"
         for name, value in dict(db=self.db, session=types.SimpleNamespace(user=self.user),
                                 local=types.SimpleNamespace(lang="vi"), get_roles=lambda: ["RFID Report Manager"],
@@ -32,6 +32,21 @@ class ReportExportTests(unittest.TestCase):
         self.assertIn('"company": "C1"', get_doc.call_args.args[0]["filters_json"])
         self.assertEqual(enqueue.call_args.kwargs["queue"], "long")
         self.assertTrue(enqueue.call_args.kwargs["enqueue_after_commit"])
+
+    def test_export_requires_scope_and_rejects_another_active_export(self):
+        with patch.object(frappe, "throw", side_effect=lambda text, error: (_ for _ in ()).throw(error(text)), create=True):
+            with self.assertRaises(ValueError):
+                report_export.start_export()
+            self.db.exists = lambda *_: True
+            with self.assertRaises(ValueError):
+                report_export.start_export(from_date="2026-12-01", to_date="2026-12-03")
+
+    def test_busy_worker_marks_second_export_failed(self):
+        record = types.SimpleNamespace(status="Queued", error_key="", save=MagicMock())
+        with patch.object(frappe, "get_doc", return_value=record, create=True), \
+             patch.object(frappe, "db", types.SimpleNamespace(sql=MagicMock(return_value=[[0]])), create=True):
+            report_export.run_export("RFID-REPORT-2")
+        self.assertEqual((record.status, record.error_key), ("Failed", "report.export_busy"))
 
     def test_only_requester_can_read_export_status_or_pdf(self):
         deadline = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=1)
@@ -67,7 +82,7 @@ class ReportExportTests(unittest.TestCase):
         with patch.dict(sys.modules, {"pypdf": pdf_module, "frappe.utils": utils,
                                       "frappe.utils.file_manager": file_manager}), \
              patch.object(frappe, "get_doc", return_value=record, create=True), \
-             patch.object(frappe, "db", types.SimpleNamespace(commit=MagicMock()), create=True), \
+             patch.object(frappe, "db", types.SimpleNamespace(commit=MagicMock(), sql=MagicMock(return_value=[[1]])), create=True), \
              patch.object(report_export, "_pdf_batches", return_value=["<html></html>"]), \
              patch.object(report_export, "_render_pdf", return_value=b"%PDF-chunk"):
             report_export.run_export(record.name)

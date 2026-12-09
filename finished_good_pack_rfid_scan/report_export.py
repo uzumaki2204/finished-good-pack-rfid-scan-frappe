@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from hashlib import sha256
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
@@ -37,6 +38,10 @@ def start_export(session_id=None, from_date=None, to_date=None, company=None, de
                  status=None, booking=None, po=None, box=None, item=None, market=None,
                  color=None, size=None, metal=None):
     reporting.authorize()
+    reporting.require_export_scope(session_id, from_date=from_date, to_date=to_date, booking=booking, po=po)
+    if frappe.db.exists(DOCTYPE, {"status": ["in", ["Queued", "Running"]],
+                                 "creation": [">", datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=2)]}):
+        frappe.throw(message("report.export_busy"), frappe.ValidationError)
     filters = {key: value for key, value in locals().copy().items() if value not in (None, "")}
     if session_id:
         reporting.session_record(session_id)
@@ -84,6 +89,9 @@ def download_export(export_id):
 
 def _pdf_batches(filters, language="vi"):
     from finished_good_pack_rfid_scan.report_print import render
+
+    reporting.require_export_scope(filters.get("session_id"), **{key: value for key, value in filters.items()
+                                                                   if key != "session_id"})
 
     if filters.get("session_id"):
         record = frappe.get_doc(service.SESSION, filters["session_id"])
@@ -140,10 +148,17 @@ def run_export(export_id):
     record = frappe.get_doc(DOCTYPE, export_id)
     if record.status != "Queued":
         return
-    record.status = "Running"
-    record.save(ignore_permissions=True)
-    frappe.db.commit()
+    site = str(getattr(frappe.local, "site", "") or "default")
+    lock_name = "rfid-export-" + sha256(site.encode("utf-8")).hexdigest()[:32]
+    if not frappe.db.sql("SELECT GET_LOCK(%s, 0)", (lock_name,))[0][0]:
+        record.status = "Failed"
+        record.error_key = "report.export_busy"
+        record.save(ignore_permissions=True)
+        return
     try:
+        record.status = "Running"
+        record.save(ignore_permissions=True)
+        frappe.db.commit()
         try:
             from pypdf import PdfReader, PdfWriter
         except ImportError:
@@ -166,6 +181,8 @@ def run_export(export_id):
         record.error_key = "report.export_failed"
         record.save(ignore_permissions=True)
         frappe.log_error(frappe.get_traceback(), title=message("report.export_failed"))
+    finally:
+        frappe.db.sql("SELECT RELEASE_LOCK(%s)", (lock_name,))
 
 
 def cleanup_expired():
