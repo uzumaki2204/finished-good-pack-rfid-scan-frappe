@@ -50,6 +50,7 @@ def ensure_indexes():
         ("RFID Booking Snapshot", ["session", "booking_id"], "fg_rfid_booking_scope"),
         ("RFID Scan Detail", ["company", "normalized_rfid"], "fg_rfid_duplicate_scope"),
         ("RFID Scan Detail", ["session", "scanned_at"], "fg_rfid_scan_session"),
+        ("RFID Scan Detail", ["session", "creation"], "fg_rfid_scan_session_created"),
         ("RFID Scan Detail", ["device"], "fg_rfid_scan_device"),
         ("RFID Scan Session", ["device"], "fg_rfid_session_device"),
         ("RFID Session Photo", ["device"], "fg_rfid_photo_device"),

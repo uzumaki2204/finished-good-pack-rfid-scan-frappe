@@ -140,6 +140,6 @@ API GET `finished_good_pack_rfid_scan.reporting.print_report` nhận `session_id
 
 ### Giới hạn đọc dữ liệu lớn
 
-- Danh sách Desk của `RFID Scan Detail` chỉ trả dữ liệu khi có bộ lọc `session` chính xác; API danh sách cùng DocType áp dụng điều kiện này và giới hạn tối đa 500 dòng/trang. Người quản trị vẫn có thể nhập và sửa bản ghi theo quyền hiện có.
+- Danh sách Desk của `RFID Scan Detail` chỉ trả dữ liệu khi có bộ lọc `session` chính xác; API danh sách cùng DocType áp dụng điều kiện này và giới hạn tối đa 500 dòng/trang. Index `(session, scanned_at)` phục vụ sắp xếp Desk, còn `(session, creation)` phục vụ API mặc định. Người quản trị vẫn có thể nhập và sửa bản ghi theo quyền hiện có.
 - Standard Data Export/Report của DocType được tắt. Xuất PDF qua báo cáo RFID cần `session_id`, cặp ngày `from_date`/`to_date`, hoặc Booking/PO chính xác. Mỗi site chỉ chạy một job xuất PDF RFID tại một thời điểm.
 - Các lựa chọn Booking/PO được đọc theo nhóm tối đa 100 phiên, dùng index `fg_rfid_options_scan` và hợp nhất dữ liệu snapshot với scan. Cập nhật app qua Pilot rồi chạy migrate để patch quyền trên site đã cài.
