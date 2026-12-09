@@ -153,7 +153,7 @@ def options(from_date=None, to_date=None, company=None, device=None, status=None
     orders.update(str(row.order_no).strip() for row in scans
                   if row.order_no is not None and str(row.order_no).strip())
     return {
-        "companies": frappe.get_all("Company", filters={"name": ["in", company_ids]},
+        "companies": frappe.get_all("Company", filters={"name": ["in", company_ids], "contract_management_only": 0},
             fields=["name", "company_name"], order_by="company_name") if company_ids else [],
         "devices": frappe.get_all("Factory Device", filters={"name": ["in", device_ids]},
             fields=["name", "device_name", "company"], order_by="device_name") if device_ids else [],

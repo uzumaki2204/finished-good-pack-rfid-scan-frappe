@@ -13,7 +13,8 @@
       "options": "Company",
       "reqd": 1,
       "unique": 1,
-      "in_list_view": 1
+      "in_list_view": 1,
+      "link_filters": "[[\"Company\", \"contract_management_only\", \"=\", 0]]"
     },
     {
       "fieldname": "enabled",

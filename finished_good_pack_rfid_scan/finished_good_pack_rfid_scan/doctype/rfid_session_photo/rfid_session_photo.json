@@ -17,7 +17,8 @@
       "label": "Company",
       "fieldtype": "Link",
       "options": "Company",
-      "reqd": 1
+      "reqd": 1,
+      "link_filters": "[[\"Company\", \"contract_management_only\", \"=\", 0]]"
     },
     {
       "fieldname": "device",
