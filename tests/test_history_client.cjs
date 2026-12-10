@@ -190,6 +190,22 @@ function completedRow(n, completedAt = '2026-11-27T01:37:00Z') {
   assert.ok(activeCard.textContent.includes('Đang quét'));
   assert.ok(activeCard.textContent.includes('Chỉ xem · Thiết bị tạo phiên: DEV-OTHER'));
 
+  // Shared active card (readOnly: false, canDelete: false) shows Tiếp tục & Hoàn thành, hides Xóa
+  const ctxShared = setup(async op => op === 'active' ? [{
+    sessionId: 'ACT-SHARED', sessionStatus: 'Active', bookingIds: ['B-SHARED'],
+    driverFullName: 'Tài xế B', orderNos: ['PO-2'],
+    readOnly: false, canDelete: false, deviceId: 'DEV-OTHER', deviceName: 'DEV-OTHER',
+    sessionStartedAtUtc: '2026-11-27T02:00:00Z',
+    totalScannedCount: 1740, plannedItemCount: 1740, plannedBoxCount: 145,
+  }] : { items: [], totalCount: 0, pageIndex: 1, pageSize: 10, totalPages: 0 });
+  await ctxShared.exports.loadHome();
+  const sharedCard = ctxShared.$('active-list').children[0];
+  assert.ok(sharedCard.textContent.includes('Thiết bị tạo phiên: DEV-OTHER'));
+  assert.ok(!sharedCard.textContent.includes('Chỉ xem'));
+  assert.ok(sharedCard.textContent.includes('Tiếp tục'));
+  assert.ok(sharedCard.textContent.includes('Hoàn thành'));
+  assert.ok(!sharedCard.textContent.includes('Xóa'));
+
   // 2. Pagination: Load more appends page 2, then loadHome resets back to page 1
   const pag = ctx.$('history-pagination');
   assert.equal(pag.hidden, false);

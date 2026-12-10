@@ -92,7 +92,7 @@ class PhotoPolicyTest(unittest.TestCase):
                     photos.authorize("D", "S")
             self.assertEqual(error.exception.status, status)
 
-    def test_other_approved_company_device_can_read_upload_but_not_delete(self):
+    def test_other_approved_company_device_can_read_upload_and_resume_but_not_delete(self):
         self.session.device = "OTHER"
         for status in ("Active", "Completed"):
             self.session.status = status
@@ -100,8 +100,10 @@ class PhotoPolicyTest(unittest.TestCase):
                  patch.object(photos.frappe, "db", types.SimpleNamespace(exists=lambda *_: True, sql=lambda *_: None), create=True), \
                  patch.object(photos.frappe, "get_doc", return_value=self.session, create=True):
                 self.assertEqual(photos.authorize("D", "S")[0], self.session)
+                if status == "Active":
+                    self.assertEqual(service._session("S", self.device), self.session)
                 with self.assertRaises(RfidError):
-                    service._session("S", self.device)
+                    service._session("S", self.device, owner_only=True)
 
     def test_unapproved_device_cannot_list(self):
         with patch.object(photos, "approved_device", side_effect=RfidError("error.device_pending", 403)):

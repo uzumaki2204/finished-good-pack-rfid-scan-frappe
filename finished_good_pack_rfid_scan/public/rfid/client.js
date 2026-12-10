@@ -588,7 +588,10 @@
       if (!navigator.onLine) {
         try {
           const cached = await store.get('sessions', sessionId);
-          if (cached && cached.deviceId === state.device?.id) { await saveSession(cached); return true; }
+          const sameCompany = cached?.companyId && state.device?.companyId && cached.companyId === state.device.companyId;
+          if (cached && (cached.deviceId === state.device?.id || (cached.sessionStatus === 'Active' && sameCompany))) {
+            await saveSession(cached); return true;
+          }
         } catch { notice('error.offline_storage', 'danger'); return false; }
       }
       explain(error); return false;
@@ -627,7 +630,8 @@
       node('div', '', i18n.text('ui.item_po', { po: (row.orderNos || []).join(', ') || '—' })));
     if (row.vehiclePlateNumber) meta.append(node('div', '', `${i18n.text('ui.vehicle')}: ${row.vehiclePlateNumber}`));
     if (row.readOnly) meta.append(node('div', '', `Chỉ xem · Thiết bị tạo phiên: ${row.deviceName || row.deviceId}`));
-    const count = scanCounts.get(row.sessionId) ?? row.totalScannedCount ?? 0;
+    else if (row.deviceId && state.device?.id && row.deviceId !== state.device.id) meta.append(node('div', '', `Thiết bị tạo phiên: ${row.deviceName || row.deviceId}`));
+    const count = Math.max(Number(scanCounts.get(row.sessionId) || 0), Number(row.totalScannedCount || 0));
     const metrics = buildCardMetrics([
       ['ui.metric_scanned', formatCount(count)],
       ['ui.total_items', formatCount(row.plannedItemCount)],
@@ -646,12 +650,15 @@
       completeButton.className = 'btn btn-primary btn-sm mr-2 mt-2';
       completeButton.textContent = i18n.text('ui.complete_short');
       completeButton.onclick = async () => { completeButton.disabled = true; try { if (await openSession(row.sessionId)) await beginCompletion(); } finally { completeButton.disabled = false; } };
-      const deleteButton = document.createElement('button');
-      deleteButton.type = 'button';
-      deleteButton.className = 'btn btn-danger btn-sm mt-2';
-      deleteButton.textContent = i18n.text('ui.delete');
-      deleteButton.onclick = async () => { deleteButton.disabled = true; try { await deleteSession(row.sessionId); } finally { deleteButton.disabled = false; } };
-      actions.append(completeButton, deleteButton);
+      actions.append(completeButton);
+      if (row.canDelete ?? (!row.deviceId || !state.device?.id || row.deviceId === state.device.id)) {
+        const deleteButton = document.createElement('button');
+        deleteButton.type = 'button';
+        deleteButton.className = 'btn btn-danger btn-sm mt-2';
+        deleteButton.textContent = i18n.text('ui.delete');
+        deleteButton.onclick = async () => { deleteButton.disabled = true; try { await deleteSession(row.sessionId); } finally { deleteButton.disabled = false; } };
+        actions.append(deleteButton);
+      }
     }
     card.append(top, title, meta, metrics, actions);
     return card;
@@ -747,7 +754,8 @@
   };
   const loadOfflineHome = async () => {
     const sessions = await store.all('sessions');
-    const cached = sessions.filter(s => s.deviceId === state.device.id);
+    const belongs = s => s.deviceId === state.device.id || (s.sessionStatus === 'Active' && s.companyId && state.device.companyId && s.companyId === state.device.companyId);
+    const cached = sessions.filter(belongs);
     const active = cached.filter(s => s.sessionStatus === 'Active');
     sessionCards('active-list', active, 'ui.empty_sessions', true, await localScanCounts(active));
     state.historyPage = 1;

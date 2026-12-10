@@ -60,7 +60,8 @@ class RFIDScanDetail(Document):
 
     def validate_owner(self):
         owner = frappe.db.get_value("RFID Scan Session", self.session, ["company", "device", "status", "booking_ids_json"], as_dict=True)
-        if not owner or owner.company != self.company or owner.device != self.device:
+        device_company = owner.company if owner and self.device == owner.device else frappe.db.get_value("Factory Device", self.device, "company")
+        if not owner or owner.company != self.company or device_company != owner.company:
             frappe.throw("Công ty và thiết bị phải khớp với phiên quét.", frappe.ValidationError)
 
         if frappe.flags.in_import:

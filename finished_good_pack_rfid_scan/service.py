@@ -69,7 +69,7 @@ def _booking_ids(values):
     return output
 
 
-def _session(session_id, device, lock=False, read_only=False):
+def _session(session_id, device, lock=False, read_only=False, owner_only=False):
     if not isinstance(session_id, str) or not session_id:
         raise RfidError("error.session_missing", 404)
     if lock:
@@ -79,9 +79,15 @@ def _session(session_id, device, lock=False, read_only=False):
     record = frappe.get_doc(SESSION, session_id)
     if record.company != device.company or record.status == "Deleted":
         raise RfidError("error.session_missing", 404)
-    if not read_only and record.device != device.name:
+    if owner_only and record.device != device.name:
+        raise RfidError("error.device_session", 403)
+    if not read_only and record.status != "Active" and record.device != device.name:
         raise RfidError("error.device_session", 403)
     return record
+
+
+def _is_read_only(session, device):
+    return session.status != "Active" and session.device != device.name
 
 
 def _load_bookings(session_id):
@@ -263,8 +269,8 @@ def preview_conflicts(device_id, booking_ids):
         if matching:
             conflicts.append({
                 "session": _card(session), "matchingBookingIds": matching,
-                "canResumeOnCurrentDevice": session.device == device.name,
-                "resumeBlockedReason": "" if session.device == device.name else message("error.device_session"),
+                "canResumeOnCurrentDevice": True,
+                "resumeBlockedReason": "",
             })
     return {"requestedBookingIds": requested, "sessions": conflicts}
 
@@ -335,7 +341,7 @@ def create_session(device_id, vehicle="", driver=""):
 
 
 def _view_card(session, device):
-    return {**_card(session), "readOnly": session.device != device.name}
+    return {**_card(session), "readOnly": _is_read_only(session, device), "canDelete": session.device == device.name}
 
 
 def active_sessions(device_id):
@@ -385,8 +391,9 @@ def history(device_id, status="Completed", page_index=1, from_date=None, to_date
 def get_session(device_id, session_id, known_plan_version=None):
     device = approved_device(device_id)
     session = _session(session_id, device, read_only=True)
+    read_only = _is_read_only(session, device)
     if known_plan_version is None:
-        return {**_details(session), "readOnly": session.device != device.name}
+        return {**_details(session), "readOnly": read_only}
     if known_plan_version:
         versions = frappe.db.get_all(SNAPSHOT, filters={"session": session.name},
                                      fields=["booking_id", "plan_version"], order_by="creation asc")
@@ -395,7 +402,7 @@ def get_session(device_id, session_id, known_plan_version=None):
             scans = _load_scans(session.name)
             return {
                 "sessionId": session.name, "sessionStatus": session.status,
-                "readOnly": session.device != device.name, "planVersion": version,
+                "readOnly": read_only, "planVersion": version,
                 "planUnchanged": True,
                 "scannedItems": [{field: scan.get(field) for field in (
                     "bookingId", "finishedGoodPackDetailId", "rfid", "scannedAtUtc", "isMetalCheck"
@@ -409,7 +416,7 @@ def get_session(device_id, session_id, known_plan_version=None):
             }
     bookings = _load_bookings(session.name)
     scans = _load_scans(session.name)
-    result = {**_card(session, bookings, scans), "readOnly": session.device != device.name}
+    result = {**_card(session, bookings, scans), "readOnly": read_only}
     version = _hash(_json(sorted(
         (booking["bookingId"], booking.get("planVersion", ""))
         for booking in bookings
@@ -473,7 +480,7 @@ def refresh_optimized(device_id, session_id, booking_id, mode="light", client_ve
     booking, check = refresh_booking(device.company, old["bookingId"], full=mode == "full", previous=old)
     device = approved_device(device_id)
     rows = frappe.db.sql("SELECT * FROM `tabRFID Scan Session` WHERE name=%s FOR UPDATE", (session_id,), as_dict=True)
-    if not rows or rows[0].company != device.company or rows[0].device != device.name:
+    if not rows or rows[0].company != device.company:
         raise RfidError("error.device_session", 403)
     if rows[0].status != "Active":
         raise RfidError("error.session_inactive")
@@ -663,7 +670,7 @@ def sync_scans(device_id, session_id, scans):
 
 def delete_session(device_id, session_id):
     device = approved_device(device_id)
-    session = _session(session_id, device, lock=True)
+    session = _session(session_id, device, lock=True, owner_only=True)
     session.status = "Deleted"
     session.deleted_at = _utc_db()
     session.save(ignore_permissions=True)

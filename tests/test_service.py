@@ -57,24 +57,31 @@ class ServicePolicyTest(unittest.TestCase):
             legacy = service.get_session(self.device.name, record.name)
             self.assertIn("purchaseOrders", legacy)
 
-    def test_company_view_never_grants_session_mutations(self):
+    def test_company_view_allows_active_resume_but_restricts_delete_and_completed(self):
         record = types.SimpleNamespace(name="SESSION-1", company="COMP-1", device="OWNER", status="Active")
         fake_db = types.SimpleNamespace(exists=lambda *_: True, sql=lambda *_: None)
         with patch.object(service, "approved_device", return_value=self.device), \
              patch.object(service.frappe, "db", fake_db, create=True), \
              patch.object(service.frappe, "get_doc", return_value=record, create=True), \
-             patch.object(service, "_details", return_value={"sessionId": record.name}):
-            for status in ("Active", "Completed"):
-                record.status = status
-                self.assertTrue(service.get_session(self.device.name, record.name)["readOnly"])
-                actions = [lambda: service.complete(self.device.name, record.name, "", "", "", []),
-                    lambda: service.sync_scans(self.device.name, record.name, [{}]),
-                    lambda: service.delete_session(self.device.name, record.name),
-                    lambda: service.refresh_delta(self.device.name, record.name, "B"),
-                    lambda: service.rehydrate(self.device.name, record.name)]
-                for action in actions:
-                    with self.assertRaises(RfidError) as error: action()
-                    self.assertEqual(error.exception.status,403)
+             patch.object(service, "_details", return_value={"sessionId": record.name}), \
+             patch.object(service, "_card", return_value={"sessionId": record.name}):
+            self.assertFalse(service.get_session(self.device.name, record.name)["readOnly"])
+            card = service._view_card(record, self.device)
+            self.assertFalse(card["readOnly"])
+            self.assertFalse(card["canDelete"])
+            with self.assertRaises(RfidError) as error:
+                service.delete_session(self.device.name, record.name)
+            self.assertEqual(error.exception.status, 403)
+            record.status = "Completed"
+            self.assertTrue(service.get_session(self.device.name, record.name)["readOnly"])
+            actions = [lambda: service.complete(self.device.name, record.name, "", "", "", []),
+                lambda: service.sync_scans(self.device.name, record.name, [{}]),
+                lambda: service.delete_session(self.device.name, record.name),
+                lambda: service.refresh_delta(self.device.name, record.name, "B"),
+                lambda: service.rehydrate(self.device.name, record.name)]
+            for action in actions:
+                with self.assertRaises(RfidError) as error: action()
+                self.assertEqual(error.exception.status, 403)
             record.status = "Deleted"
             with self.assertRaises(RfidError): service.get_session(self.device.name, record.name)
             record.status = "Active"; record.company = "OTHER"
