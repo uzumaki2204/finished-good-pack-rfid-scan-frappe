@@ -457,7 +457,9 @@ def refresh_delta(device_id, session_id, booking_id):
     booking = preload_booking(device.company, old["bookingId"])
     delta = booking_delta(old, booking)
     _save_snapshot(session, booking)
-    _update_counts(session, _load_bookings(session.name))
+    bookings = _load_bookings(session.name)
+    _update_counts(session, bookings)
+    _prune_stale_scans(session, bookings)
     return {"sessionId": session_id, "bookingId": booking["bookingId"],
             "displayBookingId": booking["displayBookingId"], **delta,
             "booking": booking, "session": _details(session)}
@@ -497,8 +499,15 @@ def refresh_optimized(device_id, session_id, booking_id, mode="light", client_ve
         _save_snapshot(session, booking)
         current = [booking if b["bookingId"] == booking["bookingId"] else b for b in current]
         _update_counts(session, current)
+        pruned = _prune_stale_scans(session, current)
+    else:
+        pruned = None
     result = {"bookingId": booking["bookingId"], "baseVersion": client_version,
               "planVersion": version, "hasChanges": changed, **check}
+    if pruned and pruned["removedCount"]:
+        result["prunedCount"] = pruned["removedCount"]
+        result["totalScannedCount"] = pruned["totalScannedCount"]
+        result["metalCheckedCount"] = pruned["metalCheckedCount"]
     if client_version not in (old.get("planVersion"), old_version):
         result["booking"] = booking
     elif changed:
@@ -666,6 +675,47 @@ def sync_scans(device_id, session_id, scans):
     if not isinstance(scans,list) or not 1 <= len(scans) <= 500:
         raise RfidError("error.invalid_request")
     return complete(device_id, session_id, "", "", "", scans, _finalize=False)
+
+
+def _prune_stale_scans(session, bookings=None):
+    if session.status != "Active":
+        return {"removedCount": 0, "totalScannedCount": int(session.total_scanned_count or 0),
+                "metalCheckedCount": int(session.metal_checked_count or 0)}
+    bookings = bookings if bookings is not None else _load_bookings(session.name)
+    valid = {
+        (key(booking["bookingId"]), text(item.get("finishedGoodPackDetailId"))): rfid_key(item.get("rfid"))
+        for booking in bookings for item in booking.get("items", [])
+        if item.get("finishedGoodPackDetailId")
+    }
+    rows = frappe.db.get_all(
+        SCAN, filters={"session": session.name},
+        fields=["name", "booking_id", "detail_id", "rfid", "is_metal_check"],
+        limit_page_length=0,
+    )
+    stale = [
+        row.name for row in rows
+        if valid.get((key(row.booking_id), text(row.detail_id))) != rfid_key(row.rfid)
+    ]
+    if not stale:
+        return {"removedCount": 0, "totalScannedCount": int(session.total_scanned_count or 0),
+                "metalCheckedCount": int(session.metal_checked_count or 0)}
+    stale_set = set(stale)
+    for i in range(0, len(stale), 500):
+        frappe.db.delete(SCAN, {"session": session.name, "name": ["in", stale[i:i + 500]]})
+    kept = [row for row in rows if row.name not in stale_set]
+    session.total_scanned_count = len(kept)
+    session.metal_checked_count = sum(int(bool(row.is_metal_check)) for row in kept)
+    session.save(ignore_permissions=True)
+    return {"removedCount": len(stale), "totalScannedCount": session.total_scanned_count,
+            "metalCheckedCount": session.metal_checked_count}
+
+
+def prune_invalid_scans(device_id, session_id):
+    device = approved_device(device_id)
+    session = _session(session_id, device, lock=True)
+    if session.status != "Active":
+        raise RfidError("error.session_inactive")
+    return _prune_stale_scans(session)
 
 
 def delete_session(device_id, session_id):

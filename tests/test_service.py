@@ -225,6 +225,34 @@ class ServicePolicyTest(unittest.TestCase):
         self.assertEqual(card["totalScannedCount"], 4500)
         self.assertEqual(len(calls), 1)
 
+    def test_prune_invalid_scans_removes_only_stale_rows_and_updates_counts(self):
+        plan = fixture()
+        valid_item = plan["items"][0]
+        rows = [
+            types.SimpleNamespace(name="KEEP", booking_id=plan["bookingId"],
+                                  detail_id=valid_item["finishedGoodPackDetailId"],
+                                  rfid=valid_item["rfid"], is_metal_check=1),
+            types.SimpleNamespace(name="STALE-1", booking_id=plan["bookingId"],
+                                  detail_id="OLD-DETAIL", rfid="OLD-RFID", is_metal_check=1),
+        ]
+        deleted = []
+        saved = []
+        session = types.SimpleNamespace(name="SESSION-1", status="Active",
+                                        total_scanned_count=2, metal_checked_count=2,
+                                        save=lambda **_: saved.append(True))
+        db = types.SimpleNamespace(
+            get_all=lambda *_args, **_kwargs: rows,
+            delete=lambda doctype, filters: deleted.append((doctype, filters)),
+        )
+        with patch.object(service, "approved_device", return_value=self.device), \
+             patch.object(service, "_session", return_value=session), \
+             patch.object(service, "_load_bookings", return_value=[plan]), \
+             patch.object(service.frappe, "db", db, create=True):
+            result = service.prune_invalid_scans(self.device.name, session.name)
+        self.assertEqual(result, {"removedCount": 1, "totalScannedCount": 1, "metalCheckedCount": 1})
+        self.assertEqual(deleted, [(service.SCAN, {"session": "SESSION-1", "name": ["in", ["STALE-1"]]})])
+        self.assertEqual(len(saved), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -29,5 +29,14 @@ const patch={baseVersion:'old',patch:{metadata:{bookingId:'B',planVersion:'new',
   let release;c=setup(()=>new Promise(r=>release=r));const first=c.refresh();assert.equal(c.state.refreshing,undefined);assert.equal(c.state.refreshRequest,true);await c.refresh();release({});await first;
   c=setup(patch);c.navigator.onLine=false;await c.refresh();assert.equal(c.saved,undefined);
   c=setup(patch);c.state.completing=true;await c.refresh();assert.equal(c.saved,undefined);
+  const removed=[];
+  c=setup({...patch,prunedCount:1,totalScannedCount:0,metalCheckedCount:0});
+  c.state.session.scannedItems=[{bookingId:'B',finishedGoodPackDetailId:'I',rfid:'R'}];
+  c.store.scanRows=async()=>[{key:'S|R',payload:{bookingId:'B',finishedGoodPackDetailId:'I',rfid:'R'}},{key:'S|KEEP',payload:{bookingId:'B',finishedGoodPackDetailId:'J',rfid:'NEW'}}];
+  c.store.removeScans=async keys=>removed.push(...keys);
+  await c.refresh();
+  assert.deepEqual(removed,['S|R']);
+  assert.equal(c.saved.scannedItems.length,0);
+  assert.equal(c.saved.totalScannedCount,0);
   console.log('9 client refresh scenarios passed');
 })().catch(e=>{console.error(e);process.exit(1)});

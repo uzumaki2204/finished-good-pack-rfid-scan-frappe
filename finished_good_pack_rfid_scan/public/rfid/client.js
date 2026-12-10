@@ -224,7 +224,53 @@
       && String(row.label || '').toLocaleLowerCase().includes(state.boxSearch))
       .sort((a, b) => Number(Boolean(a.noRfid)) - Number(Boolean(b.noRfid))
         || String(a.label || '').localeCompare(String(b.label || ''), undefined, { numeric: true, sensitivity: 'base' }));
-    table('box-list', [['ui.boxes', renderBoxLabel], ['ui.scanned', row => row.progress]], rows);
+    const renderBoxProgress = row => {
+      if (!row.total) return row.progress;
+      const wrap = node('div', 'd-inline-flex align-items-center');
+      wrap.append(node('span', '', row.progress));
+      const button = node('button', 'btn btn-default btn-sm ml-2', i18n.text('ui.item_detail_button'));
+      button.type = 'button';
+      button.onclick = () => openBoxDetail(row, button);
+      wrap.append(button);
+      return wrap;
+    };
+    table('box-list', [['ui.boxes', renderBoxLabel], ['ui.scanned', renderBoxProgress]], rows);
+  };
+  const openBoxDetail = (row, trigger) => {
+    state.itemDetailTrigger = trigger;
+    $('item-detail-title').textContent = i18n.text('ui.box_details', { box: row.label || i18n.text('ui.not_available') });
+    const body = $('item-detail-body'); body.replaceChildren();
+    const summary = node('div', 'row mb-3');
+    const scannedBox = node('div', 'col-6'); scannedBox.append(node('div', 'border rounded p-2 h-100 font-weight-bold', itemProgress(row)));
+    const totalBoxWrap = node('div', 'col-6');
+    const totalBox = node('div', 'border rounded p-2 h-100');
+    totalBox.append(node('small', 'text-muted d-block', i18n.text('ui.total_items')), node('strong', '', formatCount(row.total)));
+    totalBoxWrap.append(totalBox); summary.append(scannedBox, totalBoxWrap); body.append(summary);
+    const scannedIds = new Set((state.sessionRows?.scans || []).map(scan => `${scan.bookingId}|${scan.finishedGoodPackDetailId}`));
+    const booking = (state.session?.preloadedBookings || []).find(b => b.bookingId === row.bookingId);
+    const boxItems = (booking?.items || []).filter(item =>
+      (item.orderNo || '') === (row.orderNo || '') && (item.doNo || '') === (row.doNo || '')
+      && (item.dispPackNum || '') === (row.dispPackNum || ''));
+    const missing = boxItems.filter(item => !scannedIds.has(`${row.bookingId}|${item.finishedGoodPackDetailId}`));
+    const done = boxItems.filter(item => scannedIds.has(`${row.bookingId}|${item.finishedGoodPackDetailId}`));
+    for (const [key, list] of [['ui.box_missing_rfids', missing], ['ui.box_scanned_rfids', done]]) {
+      if (!list.length) continue;
+      const section = node('section', 'border rounded p-2 mb-3');
+      section.append(node('strong', 'd-block mb-2', `${i18n.text(key)} (${formatCount(list.length)})`));
+      const ul = document.createElement('ul'); ul.className = 'mb-0 pl-3';
+      for (const item of list) {
+        const label = [item.rfid, [item.colorCode, item.sizeCode].filter(Boolean).join(' / ')].filter(Boolean).join(' · ');
+        ul.append(node('li', 'text-break small', label));
+      }
+      section.append(ul); body.append(section);
+    }
+    const modal = $('item-detail-modal');
+    modal.hidden = false; modal.classList.add('show', 'd-block'); modal.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('modal-open');
+    const backdrop = node('div', 'modal-backdrop show'); backdrop.id = 'item-detail-backdrop';
+    document.body.append(backdrop);
+    $('rfid-app').firstElementChild.inert = true;
+    $('close-item-detail').focus();
   };
   const itemProgress = row => `${formatCount(row.scanned)}/${formatCount(row.total)}`;
   const bookingTargetBoxes = booking => Math.max(
@@ -429,7 +475,7 @@
         if (!poBoxKeys.has(poKey)) poBoxKeys.set(poKey, new Set());
         poBoxKeys.get(poKey).add(itemBoxKey);
         for (const [map, signature, label] of [[po, poKey, item.orderNo], [boxes, itemBoxKey, item.dispPackNum]]) {
-          const row = map.get(signature) || { label, bookingId, orderNo: item.orderNo, total: 0, scanned: 0 };
+          const row = map.get(signature) || { label, bookingId, orderNo: item.orderNo, ...(map === boxes ? { doNo: item.doNo || '', dispPackNum: item.dispPackNum || '' } : {}), total: 0, scanned: 0 };
           row.total += 1; row.scanned += Number(found); map.set(signature, row);
         }
         const itemCode = item.sampleCode || item.itemCode || '';
@@ -1078,15 +1124,30 @@
     }
     if (invalid.some(row => !row.key)) list.append(node('li', '', i18n.text('ui.invalid_server_scans')));
     const removable = invalid.filter(row => row.key);
-    $('discard-invalid-scans').hidden = !removable.length;
+    const hasServer = invalid.some(row => !row.key);
+    $('discard-invalid-scans').hidden = !invalid.length;
     $('discard-invalid-scans').onclick = async () => {
-      if (!window.confirm(i18n.text('ui.confirm_discard_invalid', { count: formatCount(removable.length) }))) return;
+      if (!window.confirm(i18n.text('ui.confirm_discard_invalid', { count: formatCount(invalid.length) }))) return;
       try {
-        await store.removeScans(removable.map(row => row.key));
+        if (removable.length) await store.removeScans(removable.map(row => row.key));
+        if (hasServer) {
+          const pruned = await api('prune_invalid_scans', { sessionId: state.session.sessionId }, 'POST');
+          const planned = new Map((state.session.preloadedBookings || []).flatMap(b =>
+            (b.items || []).map(i => [`${b.bookingId}|${i.finishedGoodPackDetailId}`, normalizedRfid(i.rfid)])));
+          state.session.scannedItems = (state.session.scannedItems || []).filter(scan =>
+            planned.get(`${scan.bookingId}|${scan.finishedGoodPackDetailId}`) === normalizedRfid(scan.rfid));
+          state.session.totalScannedCount = pruned.totalScannedCount;
+          state.session.metalCheckedCount = pruned.metalCheckedCount;
+          await store.put('sessions', state.session);
+          scanAcknowledgements.set(state.session.sessionId, new Set(state.session.scannedItems.map(scan =>
+            `${scan.bookingId}|${scan.finishedGoodPackDetailId}`)));
+        }
         savedScanSession = null;
         renderInvalidScans(await auditSessionScans());
         await renderSession();
-      } catch { notice('error.offline_storage', 'danger'); }
+      } catch (error) {
+        if (error?.code) explain(error); else notice('error.offline_storage', 'danger');
+      }
     };
   };
   const beginCompletion = async () => {
@@ -1335,6 +1396,31 @@
             (b.items || []).map(i => `${b.bookingId}|${i.finishedGoodPackDetailId}`))).size;
           next.plannedBoxCount = next.preloadedBookings.reduce((n,b) => n + Number(b.plannedBoxCount || 0), 0);
           next.planningWarnings = next.preloadedBookings.flatMap(b => b.planningWarnings || []);
+          const normRfid = typeof normalizedRfid === 'function'
+            ? normalizedRfid
+            : v => String(v || '').replace(/[\u0000-\u0008\u000A-\u001F\u007F-\u009F]/g, '').trim().slice(0, 200).toUpperCase();
+          const validPlan = new Map(next.preloadedBookings.flatMap(b =>
+            (b.items || []).map(i => [`${b.bookingId}|${i.finishedGoodPackDetailId}`, normRfid(i.rfid)])));
+          if (Array.isArray(next.scannedItems)) {
+            next.scannedItems = next.scannedItems.filter(scan =>
+              validPlan.get(`${scan.bookingId}|${scan.finishedGoodPackDetailId}`) === normRfid(scan.rfid));
+          }
+          if (result.prunedCount) {
+            next.totalScannedCount = result.totalScannedCount;
+            next.metalCheckedCount = result.metalCheckedCount;
+          }
+          if (typeof store.scanRows === 'function' && typeof store.removeScans === 'function') {
+            const localRows = await store.scanRows(sessionId);
+            const staleKeys = localRows
+              .filter(row => validPlan.get(`${row.payload?.bookingId || ''}|${row.payload?.finishedGoodPackDetailId || ''}`) !== normRfid(row.payload?.rfid))
+              .map(row => row.key);
+            if (staleKeys.length) await store.removeScans(staleKeys);
+          }
+          savedScanSession = null;
+          if (typeof scanAcknowledgements !== 'undefined' && Array.isArray(next.scannedItems)) {
+            scanAcknowledgements.set(sessionId, new Set(next.scannedItems.map(scan =>
+              `${scan.bookingId}|${scan.finishedGoodPackDetailId}`)));
+          }
           const x = window.scrollX, y = window.scrollY;
           const focus = document.activeElement;
           // Plan and version are committed in a single IndexedDB record/transaction.
