@@ -1,0 +1,36 @@
+{
+  "doctype": "Workspace",
+  "name": "Finished Good Pack RFID Scan",
+  "label": "Finished Good Pack RFID Scan",
+  "title": "Finished Good Pack RFID Scan",
+  "module": "Finished Good Pack RFID Scan",
+  "type": "Workspace",
+  "public": 1,
+  "standard": 1,
+  "is_hidden": 0,
+  "hide_custom": 1,
+  "for_user": "",
+  "icon": "scan-barcode",
+  "sequence_id": 40,
+  "content": "[{\"id\":\"rfidWeb\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"RFID Scan UI (/finished-good-pack-rfid-scan)\",\"col\":4}},{\"id\":\"rfidBreak\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"rfidOps\",\"type\":\"card\",\"data\":{\"card_name\":\"Operations & Reports\",\"col\":6}},{\"id\":\"rfidConfig\",\"type\":\"card\",\"data\":{\"card_name\":\"Photos, Exports & Config\",\"col\":6}}]",
+  "links": [
+    {"type": "Card Break", "label": "Operations & Reports", "link_count": 4},
+    {"type": "Link", "label": "Báo cáo RFID Load Cont", "link_type": "Page", "link_to": "rfid-load-cont-report"},
+    {"type": "Link", "label": "RFID Scan Session", "link_type": "DocType", "link_to": "RFID Scan Session"},
+    {"type": "Link", "label": "RFID Scan Detail", "link_type": "DocType", "link_to": "RFID Scan Detail"},
+    {"type": "Link", "label": "RFID Booking Snapshot", "link_type": "DocType", "link_to": "RFID Booking Snapshot"},
+    {"type": "Card Break", "label": "Photos, Exports & Config", "link_count": 3},
+    {"type": "Link", "label": "RFID Session Photo", "link_type": "DocType", "link_to": "RFID Session Photo"},
+    {"type": "Link", "label": "RFID Report Export", "link_type": "DocType", "link_to": "RFID Report Export"},
+    {"type": "Link", "label": "RFID SQL Account", "link_type": "DocType", "link_to": "RFID SQL Account"}
+  ],
+  "shortcuts": [
+    {"type": "URL", "label": "RFID Scan UI (/finished-good-pack-rfid-scan)", "url": "/finished-good-pack-rfid-scan", "color": "Blue"}
+  ],
+  "roles": [
+    {"role": "RFID Scan Manager"},
+    {"role": "RFID Scan Operator"},
+    {"role": "RFID Report Manager"},
+    {"role": "System Manager"}
+  ]
+}
