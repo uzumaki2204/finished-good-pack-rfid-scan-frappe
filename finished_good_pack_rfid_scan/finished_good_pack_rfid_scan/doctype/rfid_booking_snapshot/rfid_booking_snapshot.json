@@ -82,5 +82,6 @@
     "plan_version",
     "captured_at",
     "payload"
-  ]
+  ],
+  "title_field": "session"
 }

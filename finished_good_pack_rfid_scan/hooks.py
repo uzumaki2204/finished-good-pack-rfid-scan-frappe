@@ -27,3 +27,4 @@ permission_query_conditions = {
     "RFID Scan Detail": "finished_good_pack_rfid_scan.scan_detail_access.permission_query_conditions",
 }
 doctype_list_js = {"RFID Scan Detail": "public/js/rfid_scan_detail_list.js"}
+app_include_js = ["/assets/finished_good_pack_rfid_scan/js/rfid_list_defaults.js"]

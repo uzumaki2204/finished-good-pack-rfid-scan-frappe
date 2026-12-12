@@ -10,7 +10,8 @@
       "label": "Session",
       "fieldtype": "Link",
       "options": "RFID Scan Session",
-      "reqd": 1
+      "reqd": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "company",
@@ -18,56 +19,66 @@
       "fieldtype": "Link",
       "options": "Company",
       "reqd": 1,
-      "link_filters": "[[\"Company\", \"contract_management_only\", \"=\", 0]]"
+      "link_filters": "[[\"Company\", \"contract_management_only\", \"=\", 0]]",
+      "in_list_view": 1
     },
     {
       "fieldname": "device",
       "label": "Device",
       "fieldtype": "Link",
       "options": "Factory Device",
-      "reqd": 1
+      "reqd": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "request_key",
       "label": "Request key",
       "fieldtype": "Data",
       "reqd": 1,
-      "unique": 1
+      "unique": 1,
+      "in_list_view": 1
     },
     {
       "fieldname": "original_name",
       "label": "Original name",
-      "fieldtype": "Data"
+      "fieldtype": "Data",
+      "in_list_view": 1
     },
     {
       "fieldname": "image_file",
       "label": "Image file",
-      "fieldtype": "Data"
+      "fieldtype": "Data",
+      "in_list_view": 1
     },
     {
       "fieldname": "thumbnail_file",
       "label": "Thumbnail file",
-      "fieldtype": "Data"
+      "fieldtype": "Data",
+      "in_list_view": 1
     },
     {
       "fieldname": "width",
       "label": "Width",
-      "fieldtype": "Int"
+      "fieldtype": "Int",
+      "in_list_view": 1
     },
     {
       "fieldname": "height",
       "label": "Height",
-      "fieldtype": "Int"
+      "fieldtype": "Int",
+      "in_list_view": 1
     },
     {
       "fieldname": "byte_size",
       "label": "Stored bytes",
-      "fieldtype": "Int"
+      "fieldtype": "Int",
+      "in_list_view": 1
     },
     {
       "fieldname": "deleted",
       "label": "Deleted",
-      "fieldtype": "Check"
+      "fieldtype": "Check",
+      "in_list_view": 1
     }
   ],
   "field_order": [
@@ -91,5 +102,6 @@
     }
   ],
   "sort_field": "creation",
-  "sort_order": "DESC"
+  "sort_order": "DESC",
+  "title_field": "original_name"
 }

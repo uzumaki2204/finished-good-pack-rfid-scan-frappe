@@ -1,4 +1,5 @@
 frappe.listview_settings["RFID Scan Detail"] = {
+  hide_name_column: true,
   onload(listview) {
     const hasSession = (listview.filters || []).some((filter) => {
       const parts = filter.length === 4 ? filter.slice(1) : filter;

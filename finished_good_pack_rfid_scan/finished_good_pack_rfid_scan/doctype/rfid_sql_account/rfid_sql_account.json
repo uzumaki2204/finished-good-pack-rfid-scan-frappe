@@ -95,5 +95,6 @@
     "password",
     "driver",
     "trust_server_certificate"
-  ]
+  ],
+  "title_field": "company"
 }

@@ -1,5 +1,6 @@
 """Idempotent app-owned module, route and index setup."""
 
+import json
 import frappe
 
 from finished_good_pack_rfid_scan.i18n import message
@@ -7,6 +8,30 @@ from finished_good_pack_rfid_scan.i18n import message
 
 REQUIRED_DOCTYPES = ("Company", "Market", "Factory Device")
 ROLES = ("RFID Scan Manager", "RFID Scan Operator", "RFID Report Manager")
+WIDE_LIST_VIEWS = {
+    "RFID Report Export": [
+        ("status", "Status"),
+        ("requested_by", "Requested By"),
+        ("language", "Language"),
+        ("filters_json", "Filters"),
+        ("file_name", "Private File"),
+        ("error_key", "Error Key"),
+        ("expires_at", "Expires At"),
+    ],
+    "RFID Session Photo": [
+        ("original_name", "Original name"),
+        ("session", "Session"),
+        ("company", "Company"),
+        ("device", "Device"),
+        ("request_key", "Request key"),
+        ("image_file", "Image file"),
+        ("thumbnail_file", "Thumbnail file"),
+        ("width", "Width"),
+        ("height", "Height"),
+        ("byte_size", "Stored bytes"),
+        ("deleted", "Deleted"),
+    ],
+}
 
 
 def _roles():
@@ -34,11 +59,28 @@ def before_migrate():
     _roles()
 
 
+def ensure_default_list_view_settings():
+    if not frappe.db.exists("DocType", "List View Settings"):
+        return
+    for doctype, columns in WIDE_LIST_VIEWS.items():
+        if frappe.db.exists("List View Settings", doctype):
+            continue
+        payload = [{"fieldname": fieldname, "label": label} for fieldname, label in columns]
+        total_fields = str(min(max(len(payload), 4), 10))
+        frappe.get_doc({
+            "doctype": "List View Settings",
+            "name": doctype,
+            "total_fields": total_fields,
+            "fields": json.dumps(payload),
+        }).insert(ignore_permissions=True)
+
+
 def after_migrate():
     from finished_good_pack_rfid_scan.web_page import ensure_page
 
     ensure_page()
     ensure_indexes()
+    ensure_default_list_view_settings()
     frappe.clear_cache()
 
 

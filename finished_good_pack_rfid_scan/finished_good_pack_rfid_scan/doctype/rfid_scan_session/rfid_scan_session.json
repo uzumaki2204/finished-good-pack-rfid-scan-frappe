@@ -164,5 +164,6 @@
     "cross_session_duplicate_count",
     "completion_hash"
   ],
-  "allow_import": 1
+  "allow_import": 1,
+  "title_field": "company"
 }
