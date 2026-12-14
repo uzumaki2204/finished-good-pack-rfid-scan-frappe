@@ -114,7 +114,7 @@ Mở `/app/rfid-load-cont-report` trong Frappe Desk (hoặc tìm “Báo cáo RF
 Role `RFID Report Manager` và `System Manager` được xem mọi công ty; migration không gán thêm role cho người dùng.
 Báo cáo chỉ đọc, không sửa scan hoặc ảnh.
 
-- Tổng quan: 50 phiên/trang, lọc theo ngày bắt đầu (giờ Việt Nam), công ty, thiết bị, trạng thái, Booking và PO chính xác. Mặc định từ đầu tháng đến hôm nay.
+- Tổng quan: 50 phiên/trang, lọc theo ngày bắt đầu (giờ Việt Nam), công ty, thiết bị, trạng thái, Booking và PO chính xác. Mặc định From date và To date đều là hôm nay.
 - Mỗi dòng là một phiên. Không cộng kế hoạch của nhiều phiên cùng Booking.
 - Chi tiết: 100 RFID/trang, dữ liệu snapshot tại thời điểm hoàn thành; `usedPackNum` là code thùng. Trường thiếu để “—”.
 - Active chưa gửi scan lên server: chỉ tiêu scan hiển thị “Chưa đồng bộ dữ liệu scan”. Kế hoạch và ảnh đã tải vẫn xem được.

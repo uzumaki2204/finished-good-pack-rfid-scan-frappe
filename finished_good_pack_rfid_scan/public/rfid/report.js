@@ -99,7 +99,7 @@
       if (type !== 'select') el.type = type;
       el.name = key; el.value = value; wrap.append(el); filters.append(wrap); fields[key] = el; return el;
     };
-    input('from_date',t('from'),'date',now.slice(0,8)+'01'); input('to_date',t('to'),'date',now);
+    input('from_date',t('from'),'date',now); input('to_date',t('to'),'date',now);
     input('company',t('company'),'select'); input('device',t('device'),'select'); input('status',t('status'),'select');
     input('booking','Booking','search'); input('po','PO','search');
     const option = (select,label,value='') => {if(select._choices && !value)return;const el = node('option',label);el.value = value;(select._choices||select).append(el);};
