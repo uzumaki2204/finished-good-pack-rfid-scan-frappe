@@ -152,7 +152,8 @@ def refresh_rollup(company, day, refreshed_at=None):
     coverage = frappe.db.get_value(
         SESSION,
         {"company": company, "status": "Completed"},
-        {"MAX": "session_completed_at"},
+        "session_completed_at",
+        order_by="session_completed_at desc",
     )
     args = {"company": company, "day": start_dt, "end": end_dt}
     # Sum quantity (piece count per color/size row) rather than carton_quantity, which repeats on every row.

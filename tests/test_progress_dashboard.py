@@ -73,7 +73,7 @@ class TestProgressDashboard(unittest.TestCase):
         sql = MagicMock(side_effect=[[archive_row], [scan_row]])
         db = types.SimpleNamespace(
             table_exists=lambda _dt: True,
-            get_value=lambda *_args, **_kwargs: datetime(2026, 12, 16, 12, 0, 0),
+            get_value=MagicMock(side_effect=[datetime(2026, 12, 16, 12), None]),
             sql=sql,
             delete=MagicMock(),
         )
@@ -84,12 +84,21 @@ class TestProgressDashboard(unittest.TestCase):
                           side_effect=lambda doc: types.SimpleNamespace(
                               insert=lambda **_kw: inserted.append(doc)), create=True):
             production_progress.refresh_rollup("COMP-1", date(2026, 12, 10))
+            db.get_value.assert_called_once_with(
+                "RFID Scan Session", {"company": "COMP-1", "status": "Completed"},
+                "session_completed_at", order_by="session_completed_at desc",
+            )
+            self.assertEqual(inserted[0]["scan_coverage_through"], datetime(2026, 12, 16, 12))
+            sql.side_effect = [[archive_row], []]
+            production_progress.refresh_rollup("COMP-2", date(2026, 12, 10))
+            self.assertIsNone(inserted[1]["scan_coverage_through"])
+            self.assertEqual(inserted[1]["rfid_qty"], 0)
 
         archive_sql = sql.call_args_list[0].args[0]
         self.assertIn("SUM(quantity)", archive_sql)
         self.assertNotIn("SUM(carton_quantity)", archive_sql)
         self.assertIn("Truck Loading", archive_sql)
-        self.assertEqual(len(inserted), 1)
+        self.assertEqual(len(inserted), 2)
         self.assertEqual(inserted[0]["packed_qty"], 24)
         self.assertEqual(inserted[0]["preload_qty"], 18)
         self.assertEqual(inserted[0]["rfid_qty"], 15)
