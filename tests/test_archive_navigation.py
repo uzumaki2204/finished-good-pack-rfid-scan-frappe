@@ -38,9 +38,12 @@ class ArchiveNavigationTests(unittest.TestCase):
             install.ensure_archive_navigation()
         expected = {'Finished Good Pack Archive', 'Finished Good Pack Sync'}
         self.assertEqual({row.link_to for row in sidebar.items if row.link_type == 'DocType'}, expected)
-        self.assertEqual([row.link_to for row in workspace.links[1:4]],
-                         ['Old', 'Finished Good Pack Archive', 'Finished Good Pack Sync'])
-        self.assertEqual(workspace.links[0].link_count, 3)
+        self.assertIn(('Page', 'production-progress-dashboard'),
+                      {(row.link_type, row.link_to) for row in sidebar.items})
+        self.assertEqual([row.link_to for row in workspace.links[1:5]],
+                         ['Old', 'Finished Good Pack Archive', 'Finished Good Pack Sync',
+                          'production-progress-dashboard'])
+        self.assertEqual(workspace.links[0].link_count, 4)
         self.assertEqual(sidebar.save.call_count, 1)
         self.assertEqual(workspace.save.call_count, 1)
 

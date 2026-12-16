@@ -16,7 +16,18 @@ def _rebuild_progress(company, day, refreshed_at):
     from finished_good_pack_rfid_scan.production_progress import refresh_rollup
 
     refresh_rollup(company, day, refreshed_at)
-SYNC_HOOK = "Finished Good Pack Progress Refreshed"
+
+
+def _mark_progress_day(value):
+    flags = getattr(frappe, "flags", None)
+    if flags is None or not value:
+        return
+    day = _date(value)
+    days = getattr(flags, "pack_progress_days", None)
+    if not isinstance(days, set):
+        days = set()
+        flags.pack_progress_days = days
+    days.add(day)
 
 DOCTYPE = "Finished Good Pack Archive"
 RUN_DOCTYPE = "Finished Good Pack Sync"
@@ -195,7 +206,7 @@ def _save(company, record, groups, raw_total, deleted=False, delete_id=None, del
                 "inner_pack_num": header["inner_pack_num"]}, pluck="name"):
         if old not in keys:
             frappe.delete_doc(DOCTYPE, old, ignore_permissions=True)
-    frappe.flags.pack_progress_changed = True
+    _mark_progress_day(header.get("packed_at"))
     return len(groups), header["carton_quantity"]
 
 def _shipping(row, deleted=False):
@@ -256,10 +267,10 @@ def _refresh_shipping(cursor, company, ids):
     shipping = _shipping_rows(cursor, ids)
     for pack in ids:
         for row in frappe.get_all(DOCTYPE, filters={"company": company,
-                   "inner_pack_num": pack}, fields=["name", "is_deleted"]):
+                   "inner_pack_num": pack}, fields=["name", "is_deleted", "packed_at"]):
             values = _shipping(shipping.get(pack), deleted=bool(row.is_deleted))
             frappe.db.set_value(DOCTYPE, row.name, values, update_modified=False)
-            frappe.flags.pack_progress_changed = True
+            _mark_progress_day(getattr(row, "packed_at", None))
 
 
 def _batch(cursor, company, pack_ids, deletions):
@@ -300,18 +311,21 @@ def _batch(cursor, company, pack_ids, deletions):
         total = deleted_totals.get(pack, 0)
         groups = deleted_groups.get(pack, [])
         existing = frappe.get_all(DOCTYPE, filters={"company": company,
-                                    "inner_pack_num": pack}, pluck="name")
+                                    "inner_pack_num": pack}, fields=["name", "packed_at"])
         if not total and existing:
-            for name in existing:
+            for row in existing:
+                name = row.name if hasattr(row, "name") else row
                 frappe.db.set_value(DOCTYPE, name,
                     {**_shipping(shipping.get(pack), deleted=True), "is_deleted": 1,
                      "deleted_at": record["OperateTime"],
                      "source_delete_id": str(record["ID"]),
                      "synced_at": frappe.utils.now_datetime()},
                     update_modified=False)
+                _mark_progress_day(getattr(row, "packed_at", None))
             totals["archive_rows"] += len(existing)
-            totals["archive_quantity"] += sum(frappe.db.get_value(DOCTYPE, name, "quantity") or 0
-                                               for name in existing)
+            totals["archive_quantity"] += sum(
+                frappe.db.get_value(DOCTYPE, row.name if hasattr(row, "name") else row, "quantity") or 0
+                for row in existing)
         else:
             rows, quantity = _save(company, record, groups, total, deleted=True,
                                    delete_id=record["ID"], deleted_at=record["OperateTime"],
@@ -440,8 +454,11 @@ def run_sync(run_id):
             stats = _company_day(run.company, day)
             updates = {key: int(run.get(key) or 0) + value for key, value in stats.items()}
             updates.update(last_completed_date=day, days_completed=int(run.days_completed or 0) + 1)
-            if frappe.flags.get("pack_progress_changed"):
-                _rebuild_progress(run.company, day, frappe.utils.now_datetime())
+            flags = getattr(frappe, "flags", None)
+            changed_days = sorted(getattr(flags, "pack_progress_days", ()) or ())
+            now = frappe.utils.now_datetime()
+            for changed_day in changed_days:
+                _rebuild_progress(run.company, changed_day, now)
             if run.mode == "Automatic":
                 checkpoint = frappe.db.get_value("RFID SQL Account", {"company": run.company},
                                                  "archive_synced_through")
@@ -451,7 +468,8 @@ def run_sync(run_id):
             frappe.db.set_value(RUN_DOCTYPE, run.name, updates, update_modified=False)
             run.update(updates)
             frappe.db.commit()  # nosemgrep: frappe-manual-commit -- commit day, rollup and checkpoint together.
-            frappe.flags.pack_progress_changed = False
+            if flags is not None:
+                flags.pack_progress_days = set()
         run.status, run.finished_at = "Completed", frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
         frappe.db.commit()  # nosemgrep: frappe-manual-commit -- expose completion before releasing lock.

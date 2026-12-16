@@ -28,6 +28,7 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         frappe.call({
             method: 'finished_good_pack_rfid_scan.production_progress.progress',
             args,
+            type: 'GET',
             freeze: true,
             callback({ message }) {
                 if (!message) return;
@@ -47,17 +48,32 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         if (!result.items.length) {
             $table.html(`<div class="text-muted py-4 text-center">${__('Không có dữ liệu trong khoảng ngày này.')}</div>`);
         } else {
+            const numericKeys = new Set([
+                'packedQty', 'warehouseQty', 'preloadingQty', 'rfidQty', 'shippedQty',
+                'packedToPreloadingGap', 'preloadingToRfidGap', 'rfidToShippedGap', 'totalUnshippedGap'
+            ]);
             const columns = [
-                ['productCode', __('Mã hàng')], ['marketCode', __('Thị trường')],
-                ['packedQty', __('Đã đóng thùng')], ['preloadingQty', __('Pre-loading')],
-                ['rfidQty', __('Đã quét RFID')], ['shippedQty', __('Đã xuất')],
+                ['company', __('Công ty')],
+                ['productCode', __('Mã hàng')],
+                ['marketCode', __('Thị trường')],
+                ['packedQty', __('Đã đóng thùng')],
+                ['warehouseQty', __('Tồn kho chưa Pre-loading')],
+                ['preloadingQty', __('Pre-loading')],
+                ['rfidQty', __('Đã quét RFID')],
+                ['shippedQty', __('Đã xuất (Shipped)')],
                 ['packedToPreloadingGap', __('Đóng thùng - Pre-loading')],
                 ['preloadingToRfidGap', __('Pre-loading - RFID')],
                 ['rfidToShippedGap', __('RFID - Đã xuất')],
-                ['totalUnshippedGap', __('Chưa xuất')]
+                ['totalUnshippedGap', __('Tổng chưa xuất')]
             ];
-            const head = columns.map(([, label]) => `<th>${frappe.utils.escape_html(label)}</th>`).join('');
-            const body = result.items.map((row) => `<tr>${columns.map(([key]) => `<td>${frappe.utils.escape_html(String(row[key] ?? 0))}</td>`).join('')}</tr>`).join('');
+            const head = columns.map(([key, label]) => (
+                `<th class="${numericKeys.has(key) ? 'text-right' : ''}">${frappe.utils.escape_html(label)}</th>`
+            )).join('');
+            const body = result.items.map((row) => `<tr>${columns.map(([key]) => {
+                const raw = row[key];
+                const text = numericKeys.has(key) ? Number(raw || 0).toLocaleString('en-US') : String(raw || '');
+                return `<td class="${numericKeys.has(key) ? 'text-right' : ''}">${frappe.utils.escape_html(text)}</td>`;
+            }).join('')}</tr>`).join('');
             $table.html(`<div class="table-responsive"><table class="table table-bordered table-hover"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`);
         }
         $pager.empty();

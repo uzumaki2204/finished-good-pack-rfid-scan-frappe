@@ -668,6 +668,12 @@ def complete(device_id, session_id, vehicle, driver, note, scans, _finalize=True
     session.metal_checked_count = sum(_metal(scan.get("isMetalCheck")) for scan in resolved)
     session.completion_hash = _hash(_json(sorted(resolved, key=lambda row: row["finishedGoodPackDetailId"])))
     session.save(ignore_permissions=True)
+    if callable(getattr(frappe, "enqueue", None)):
+        frappe.enqueue(
+            "finished_good_pack_rfid_scan.production_progress.refresh_session_rollups",
+            queue="short", enqueue_after_commit=True,
+            company=device.company, session_id=session.name,
+        )
     return _compact_completed(session) if compact else _details(session)
 
 
