@@ -26,7 +26,8 @@
     {"fieldname": "carton_quantity", "label": "Carton Quantity", "fieldtype": "Int", "reqd": 1},
     {"fieldname": "detail_available", "label": "Color/Size Available", "fieldtype": "Check", "default": "0"},
     {"fieldname": "packed_at", "label": "Packed At", "fieldtype": "Datetime", "reqd": 1, "in_list_view": 1},
-    {"fieldname": "load_status", "label": "Load Status", "fieldtype": "Select", "options": "Not Loaded\nTruck Loading\nShipped\nUnknown", "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+        {"fieldname": "load_status", "label": "Load Status", "fieldtype": "Select", "options": "Not Loaded\nPre-loading\nTruck Loading\nShipped\nUnknown", "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+        {"fieldname":"preloaded_at","label":"Pre-loaded At","fieldtype":"Datetime","read_only":1},
     {"fieldname": "container_status_code", "label": "Container Status Code", "fieldtype": "Int", "read_only": 1},
     {"fieldname": "booking_status_code", "label": "Booking Status Code", "fieldtype": "Int", "read_only": 1},
     {"fieldname": "booking_status", "label": "Booking Status", "fieldtype": "Select", "options": "Pre Loading Finished\nTruck Loading\nShipped\nUnknown", "read_only": 1, "in_standard_filter": 1},
@@ -45,6 +46,6 @@
     {"role": "System Manager", "read": 1, "report": 1},
     {"role": "RFID Scan Manager", "read": 1, "report": 1}
   ],
-  "field_order": ["archive_key", "company", "inner_pack_num", "disp_pack_num", "order_no", "do_no", "set_code", "sample_code", "market_code", "product_code", "sku_code", "color_code", "color_name", "size_code", "size_name", "quantity", "carton_quantity", "detail_available", "packed_at", "load_status", "container_status_code", "booking_status_code", "booking_status", "container_id", "container_number", "booking_id", "loaded_at", "departed_on", "shipping_checked_at", "is_deleted", "deleted_at", "source_delete_id", "synced_at"],
+  "field_order": ["archive_key", "company", "inner_pack_num", "disp_pack_num", "order_no", "do_no", "set_code", "sample_code", "market_code", "product_code", "sku_code", "color_code", "color_name", "size_code", "size_name", "quantity", "carton_quantity", "detail_available", "packed_at", "load_status", "preloaded_at", "container_status_code", "booking_status_code", "booking_status", "container_id", "container_number", "booking_id", "loaded_at", "departed_on", "shipping_checked_at", "is_deleted", "deleted_at", "source_delete_id", "synced_at"],
   "title_field": "disp_pack_num"
 }

@@ -1,0 +1,30 @@
+{
+  "doctype": "DocType",
+  "name": "Finished Good Progress Daily",
+  "module": "Finished Good Pack RFID Scan",
+  "autoname": "field:progress_key",
+  "sort_field": "report_date",
+  "sort_order": "DESC",
+  "track_changes": 0,
+  "fields": [
+    {"fieldname": "progress_key", "label": "Progress Key", "fieldtype": "Data", "length": 64, "reqd": 1, "unique": 1, "hidden": 1},
+    {"fieldname": "report_date", "label": "Report Date", "fieldtype": "Date", "reqd": 1, "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+    {"fieldname": "company", "label": "Company", "fieldtype": "Link", "options": "Company", "reqd": 1, "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+    {"fieldname": "product_code", "label": "Product Code", "fieldtype": "Data", "length": 98, "reqd": 1, "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+    {"fieldname": "market_code", "label": "Market Code", "fieldtype": "Data", "length": 2, "read_only": 1, "in_standard_filter": 1},
+    {"fieldname": "packed_qty", "label": "Packed Qty", "fieldtype": "Int", "read_only": 1, "in_list_view": 1},
+    {"fieldname": "preload_qty", "label": "Pre-loading Qty", "fieldtype": "Int", "read_only": 1, "in_list_view": 1},
+    {"fieldname": "rfid_qty", "label": "RFID Completed Qty", "fieldtype": "Int", "read_only": 1, "in_list_view": 1},
+    {"fieldname": "shipped_qty", "label": "Shipped Qty", "fieldtype": "Int", "read_only": 1, "in_list_view": 1},
+    {"fieldname": "incomplete_rfid_qty", "label": "Incomplete RFID Qty", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "unmapped_scan_qty", "label": "Unmapped Scan Qty", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "scan_coverage_through", "label": "Scan Coverage Through", "fieldtype": "Datetime", "read_only": 1},
+    {"fieldname": "refreshed_at", "label": "Refreshed At", "fieldtype": "Datetime", "reqd": 1, "read_only": 1}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "report": 1},
+    {"role": "RFID Report Manager", "read": 1, "report": 1}
+  ],
+  "field_order": ["progress_key", "report_date", "company", "product_code", "market_code", "packed_qty", "preload_qty", "rfid_qty", "shipped_qty", "incomplete_rfid_qty", "unmapped_scan_qty", "scan_coverage_through", "refreshed_at"],
+  "title_field": "product_code"
+}

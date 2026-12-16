@@ -86,7 +86,7 @@ def after_migrate():
 
 
 def ensure_archive_navigation():
-    links = ("Finished Good Pack Archive", "Finished Good Pack Sync")
+    links = ("Finished Good Pack Archive", "Finished Good Pack Sync", "Finished Good Progress Daily")
     name = "Finished Good Pack RFID Scan"
     if not all(frappe.db.exists("DocType", doctype) for doctype in links):
         return
@@ -141,6 +141,7 @@ def ensure_indexes():
         ("RFID Scan Detail", ["session", "booking_id", "order_no"], "fg_rfid_options_scan"),
         ("RFID Scan Detail", ["session", "booking_id", "order_no", "do_no", "disp_pack_num"], "fg_rfid_report_boxes"),
         ("Finished Good Pack Archive", ["company", "inner_pack_num"], "fg_pack_archive_carton"),
+        ("Finished Good Progress Daily", ["report_date", "company", "product_code", "market_code"], "fg_progress_date_company_product"),
     )
     for doctype, fields, index_name in indexes:
         if frappe.db.exists("DocType", doctype):

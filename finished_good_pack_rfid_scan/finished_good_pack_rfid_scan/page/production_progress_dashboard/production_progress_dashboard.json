@@ -1,0 +1,14 @@
+{
+  "doctype": "Page",
+  "name": "production-progress-dashboard",
+  "page_name": "production-progress-dashboard",
+  "title": "Tiến độ sản xuất và xuất hàng",
+  "module": "Finished Good Pack RFID Scan",
+  "standard": "Yes",
+  "system_page": 0,
+  "roles": [
+    {"role": "RFID Report Manager"},
+    {"role": "System Manager"}
+  ],
+  "icon": "chart-no-axes-combined"
+}

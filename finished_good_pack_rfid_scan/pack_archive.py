@@ -9,6 +9,15 @@ import frappe
 
 from finished_good_pack_rfid_scan import sql_source
 
+PROGRESS_DOCTYPE = "Finished Good Progress Daily"
+
+
+def _rebuild_progress(company, day, refreshed_at):
+    from finished_good_pack_rfid_scan.production_progress import refresh_rollup
+
+    refresh_rollup(company, day, refreshed_at)
+SYNC_HOOK = "Finished Good Pack Progress Refreshed"
+
 DOCTYPE = "Finished Good Pack Archive"
 RUN_DOCTYPE = "Finished Good Pack Sync"
 BATCH = 100
@@ -186,6 +195,7 @@ def _save(company, record, groups, raw_total, deleted=False, delete_id=None, del
                 "inner_pack_num": header["inner_pack_num"]}, pluck="name"):
         if old not in keys:
             frappe.delete_doc(DOCTYPE, old, ignore_permissions=True)
+    frappe.flags.pack_progress_changed = True
     return len(groups), header["carton_quantity"]
 
 def _shipping(row, deleted=False):
@@ -249,6 +259,7 @@ def _refresh_shipping(cursor, company, ids):
                    "inner_pack_num": pack}, fields=["name", "is_deleted"]):
             values = _shipping(shipping.get(pack), deleted=bool(row.is_deleted))
             frappe.db.set_value(DOCTYPE, row.name, values, update_modified=False)
+            frappe.flags.pack_progress_changed = True
 
 
 def _batch(cursor, company, pack_ids, deletions):
@@ -429,6 +440,8 @@ def run_sync(run_id):
             stats = _company_day(run.company, day)
             updates = {key: int(run.get(key) or 0) + value for key, value in stats.items()}
             updates.update(last_completed_date=day, days_completed=int(run.days_completed or 0) + 1)
+            if frappe.flags.get("pack_progress_changed"):
+                _rebuild_progress(run.company, day, frappe.utils.now_datetime())
             if run.mode == "Automatic":
                 checkpoint = frappe.db.get_value("RFID SQL Account", {"company": run.company},
                                                  "archive_synced_through")
@@ -437,7 +450,8 @@ def run_sync(run_id):
                         "archive_synced_through", day, update_modified=False)
             frappe.db.set_value(RUN_DOCTYPE, run.name, updates, update_modified=False)
             run.update(updates)
-            frappe.db.commit()  # nosemgrep: frappe-manual-commit -- commit day and checkpoint together for resume.
+            frappe.db.commit()  # nosemgrep: frappe-manual-commit -- commit day, rollup and checkpoint together.
+            frappe.flags.pack_progress_changed = False
         run.status, run.finished_at = "Completed", frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
         frappe.db.commit()  # nosemgrep: frappe-manual-commit -- expose completion before releasing lock.
