@@ -46,6 +46,11 @@ class ArchiveTests(unittest.TestCase):
 
     def update(self, doctype, key, values, *args, update_modified=False):
         if doctype == archive.DOCTYPE:
+            # Frappe MariaDB Int/Check columns are NOT NULL DEFAULT 0; set_value rejects None.
+            for field in ('quantity', 'carton_quantity', 'detail_available', 'is_deleted',
+                          'container_status_code', 'booking_status_code'):
+                if field in values and values[field] is None:
+                    raise RuntimeError(f"Column '{field}' cannot be null")
             self.saved[key].update(values)
 
     @staticmethod
@@ -200,8 +205,11 @@ class ArchiveTests(unittest.TestCase):
                     ContainerShipStatus=4, ContainerIsDel=0,
                     ActEFD=date(2026, 12, 15), Links=1, Bookings=1,
                     InnerBookingId='B1', BookingShipStatus=4)
-        self.assertEqual((archive._shipping(None)['load_status'], archive._shipping(None)['booking_status']),
-                         ('Not Loaded', 'Unknown'))
+        empty_shipping = archive._shipping(None)
+        self.assertEqual((empty_shipping['load_status'], empty_shipping['booking_status'],
+                          empty_shipping['container_status_code'],
+                          empty_shipping['booking_status_code']),
+                         ('Not Loaded', 'Unknown', 0, 0))
         shipped = archive._shipping(base)
         self.assertEqual((shipped['load_status'], shipped['booking_id'], shipped['booking_status'],
                           shipped['departed_on']),

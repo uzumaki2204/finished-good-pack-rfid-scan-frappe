@@ -189,19 +189,21 @@ def _save(company, record, groups, raw_total, deleted=False, delete_id=None, del
     return len(groups), header["carton_quantity"]
 
 def _shipping(row, deleted=False):
-    status = row["ContainerShipStatus"] if row else None
+    raw_status = row["ContainerShipStatus"] if row else None
+    status = int(raw_status) if raw_status is not None else 0
     if not row:
         label = "Unknown" if deleted else "Not Loaded"
     elif (row["Links"] != 1 or row["Bookings"] > 1 or row["ContainerIsDel"] != 0
-          or not row["ActShipTime"] or status not in (3, 4)):
+          or not row["ActShipTime"] or raw_status not in (3, 4)):
         label = "Unknown"
-    elif status == 4:
+    elif raw_status == 4:
         label = "Shipped" if row["ActEFD"] else "Unknown"
     else:
         label = "Truck Loading"
-    booking_code = row["BookingShipStatus"] if row and row["Bookings"] == 1 else None
+    raw_booking = row["BookingShipStatus"] if row and row["Bookings"] == 1 else None
+    booking_code = int(raw_booking) if raw_booking is not None else 0
     booking_label = {2: "Pre Loading Finished", 3: "Truck Loading",
-                     4: "Shipped"}.get(booking_code, "Unknown")
+                     4: "Shipped"}.get(raw_booking, "Unknown")
     return {"load_status": label,
             "container_status_code": status,
             "booking_status_code": booking_code,
