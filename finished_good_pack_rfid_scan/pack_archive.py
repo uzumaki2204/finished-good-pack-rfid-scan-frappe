@@ -9,6 +9,7 @@ import frappe
 from finished_good_pack_rfid_scan import sql_source
 
 DOCTYPE = "Finished Good Pack Archive"
+RUN_DOCTYPE = "Finished Good Pack Sync"
 BATCH = 100
 SOURCE_OBJECTS = ("dbo.T_PACK", "dbo.T_PACK_DETAIL", "dbo.V_PackDetail",
                   "dbo.T_PACK_DELETE", "dbo.T_PACK_DETAIL_DELETE",
@@ -159,12 +160,13 @@ def _save(company, record, groups, raw_total, deleted=False, delete_id=None, del
                 "inner_pack_num": header["inner_pack_num"]}, pluck="name"):
         if old not in keys:
             frappe.delete_doc(DOCTYPE, old, ignore_permissions=True)
-
+    return len(groups), header["carton_quantity"]
 
 def _batch(cursor, company, pack_ids, deletions):
+    totals = {"source_cartons": 0, "archive_rows": 0, "archive_quantity": 0}
     ids = sorted(set(pack_ids) | {str(row["InnerPackNum"]) for row in deletions})
     if not ids:
-        return
+        return totals
     placeholders = ",".join("?" for _ in ids)
     live = {str(row["InnerPackNum"]): row for row in _rows(cursor, f"""
         SELECT InnerPackNum, DispPackNum, OrderNo, DONo, SetCode,
@@ -174,7 +176,10 @@ def _batch(cursor, company, pack_ids, deletions):
     live_groups = _grouped(cursor, list(live))
     live_totals = _totals(cursor, list(live))
     for pack, record in live.items():
-        _save(company, record, live_groups.get(pack, []), live_totals.get(pack, 0))
+        rows, quantity = _save(company, record, live_groups.get(pack, []), live_totals.get(pack, 0))
+        totals["source_cartons"] += 1
+        totals["archive_rows"] += rows
+        totals["archive_quantity"] += quantity
     latest = {}
     for row in deletions:
         pack = str(row["InnerPackNum"])
@@ -189,6 +194,7 @@ def _batch(cursor, company, pack_ids, deletions):
             {"company": company, "inner_pack_num": pack, "is_deleted": 1}, "deleted_at")
         if prior and frappe.utils.get_datetime(prior) > record["OperateTime"]:
             continue
+        totals["source_cartons"] += 1
         total = deleted_totals.get(pack, 0)
         groups = deleted_groups.get(pack, [])
         existing = frappe.get_all(DOCTYPE, filters={"company": company,
@@ -199,10 +205,15 @@ def _batch(cursor, company, pack_ids, deletions):
                     {"is_deleted": 1, "deleted_at": record["OperateTime"],
                      "source_delete_id": str(record["ID"]), "synced_at": frappe.utils.now_datetime()},
                     update_modified=False)
+            totals["archive_rows"] += len(existing)
+            totals["archive_quantity"] += sum(frappe.db.get_value(DOCTYPE, name, "quantity") or 0
+                                               for name in existing)
         else:
-            _save(company, record, groups, total, deleted=True,
-                  delete_id=record["ID"], deleted_at=record["OperateTime"])
-
+            rows, quantity = _save(company, record, groups, total, deleted=True,
+                                   delete_id=record["ID"], deleted_at=record["OperateTime"])
+            totals["archive_rows"] += rows
+            totals["archive_quantity"] += quantity
+    return totals
 
 def _company_day(company, start):
     account = sql_source.enabled_account(company)
@@ -223,6 +234,8 @@ def _company_day(company, start):
         ids = _ids(cursor, "dbo.T_PACK", "CreateTime", start, end)
         ids |= _ids(cursor, "dbo.T_PACK_DETAIL", "CreateTime", start, end)
         deletions = _deleted(cursor, start, end)
+        stats = {"source_cartons": 0, "source_deletions": len(deletions),
+                 "archive_rows": 0, "archive_quantity": 0}
         sorted_ids = sorted(ids)
         deleted_by_pack = {}
         for row in deletions:
@@ -231,10 +244,15 @@ def _company_day(company, start):
                 deleted_by_pack[pack]["OperateTime"], deleted_by_pack[pack]["ID"]):
                 deleted_by_pack[pack] = row
         for offset in range(0, len(sorted_ids), BATCH):
-            _batch(cursor, company, sorted_ids[offset:offset + BATCH], [])
+            batch = _batch(cursor, company, sorted_ids[offset:offset + BATCH], [])
+            for key, value in batch.items():
+                stats[key] += value
         deleted_rows = list(deleted_by_pack.values())
         for offset in range(0, len(deleted_rows), BATCH):
-            _batch(cursor, company, [], deleted_rows[offset:offset + BATCH])
+            batch = _batch(cursor, company, [], deleted_rows[offset:offset + BATCH])
+            for key, value in batch.items():
+                stats[key] += value
+        return stats
     finally:
         connection.close()
 
@@ -243,40 +261,112 @@ def _source_today():
     return datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
 
 
-def sync_day(day):
-    """Replay one SQL Server calendar day; safe to run again after interruption."""
-    day = _date(day)
-    if day >= _source_today():
-        raise ValueError("Only completed SQL Server days can be archived")
-    for company in frappe.get_all("RFID SQL Account", filters={"enabled": 1}, pluck="company"):
-        _company_day(company, day)
+def _range(start, end):
+    try:
+        start, end = _date(start), _date(end)
+    except (TypeError, ValueError) as error:
+        raise ValueError("Enter valid dates in YYYY-MM-DD format") from error
+    if start > end or end >= _source_today() or (end - start).days >= 31:
+        raise ValueError("Choose up to 31 completed SQL Server days in chronological order")
+    return start, end
+
+
+def _active_run(company):
+    active = frappe.get_all(RUN_DOCTYPE, filters={"company": company,
+        "status": ["in", ["Queued", "Running"]]},
+        fields=["name"], limit_page_length=1)
+    return active[0].name if active else None
+
+
+def _queue(account, start, end, mode, requested_by=None):
+    active = _active_run(account.company)
+    if active:
+        raise ValueError("Pack sync already queued or running: " + active)
+    record = frappe.get_doc({"doctype": RUN_DOCTYPE, "company": account.company,
+        "mode": mode, "from_date": start, "to_date": end, "status": "Queued",
+        "requested_by": requested_by})
+    record.insert(ignore_permissions=True)
+    frappe.enqueue("finished_good_pack_rfid_scan.pack_archive.run_sync", queue="long",
+                   timeout=21600, enqueue_after_commit=True, run_id=record.name)
+    return record.name
+
+
+@frappe.whitelist(methods=["POST"])
+def start_backfill(account: str, from_date: str, to_date: str):
+    """Schedule a bounded manual date range from an authorized SQL Account form."""
+    config = frappe.get_doc("RFID SQL Account", account)
+    config.check_permission("write")
+    if not config.enabled:
+        raise ValueError("Enable the RFID SQL Account first")
+    start, end = _range(from_date, to_date)
+    return {"run_id": _queue(config, start, end, "Manual", frappe.session.user)}
+
+
+def run_sync(run_id):
+    """Persist per-day progress; roll back failed day while retaining earlier days."""
+    run = frappe.get_doc(RUN_DOCTYPE, run_id)
+    if run.status != "Queued":
+        return
+    site = str(getattr(frappe.local, "site", "") or "default")
+    lock = "fg-pack-" + sha256((site + "\x1f" + run.company).encode()).hexdigest()[:32]
+    if not frappe.db.sql("SELECT GET_LOCK(%s, 0)", (lock,))[0][0]:
+        run.status, run.error_message = "Failed", "Another pack sync is running for this company"
+        run.finished_at = frappe.utils.now_datetime()
+        run.save(ignore_permissions=True)
+        frappe.db.commit()
+        return
+    try:
+        run.status, run.started_at = "Running", frappe.utils.now_datetime()
+        run.save(ignore_permissions=True)
+        frappe.db.commit()
+        start, end = _range(run.from_date, run.to_date)
+        for offset in range((end - start).days + 1):
+            day = start + timedelta(days=offset)
+            stats = _company_day(run.company, day)
+            updates = {key: int(run.get(key) or 0) + value for key, value in stats.items()}
+            updates.update(last_completed_date=day, days_completed=int(run.days_completed or 0) + 1)
+            if run.mode == "Automatic":
+                checkpoint = frappe.db.get_value("RFID SQL Account", {"company": run.company},
+                                                 "archive_synced_through")
+                if not checkpoint or day > _date(checkpoint):
+                    frappe.db.set_value("RFID SQL Account", run.company,
+                        "archive_synced_through", day, update_modified=False)
+            frappe.db.set_value(RUN_DOCTYPE, run.name, updates, update_modified=False)
+            run.update(updates)
+            frappe.db.commit()
+        run.status, run.finished_at = "Completed", frappe.utils.now_datetime()
+        run.save(ignore_permissions=True)
+        frappe.db.commit()
+    except Exception as error:
+        frappe.db.rollback()
+        run = frappe.get_doc(RUN_DOCTYPE, run_id)
+        run.status, run.finished_at = "Failed", frappe.utils.now_datetime()
+        run.error_message = "Sync failed (" + type(error).__name__ + "); contact administrator"
+        run.save(ignore_permissions=True)
+        frappe.db.commit()
+    finally:
+        frappe.db.sql("SELECT RELEASE_LOCK(%s)", (lock,))
 
 
 def daily():
-    """Catch up from activation date and replay recent days for late source writes."""
+    """Queue catch-up and three-day replay for each configured company."""
     today = _source_today()
-    if not frappe.db.exists("DocType", DOCTYPE):
+    if not frappe.db.exists("DocType", RUN_DOCTYPE):
         return
     for account in frappe.get_all("RFID SQL Account", filters={"enabled": 1},
                                   fields=["name", "company", "archive_synced_through"]):
         checkpoint = _date(account.archive_synced_through) if account.archive_synced_through else None
         first = min(checkpoint + timedelta(days=1), today - timedelta(days=3)) if checkpoint else today - timedelta(days=3)
-        for offset in range((today - first).days):
-            day = first + timedelta(days=offset)
-            _company_day(account.company, day)
-            if checkpoint is None or day > checkpoint:
-                frappe.db.set_value("RFID SQL Account", account.name,
-                    "archive_synced_through", day, update_modified=False)
-                checkpoint = day
-            frappe.db.commit()
+        if _active_run(account.company):
+            continue
+        _queue(account, first, min(first + timedelta(days=30), today - timedelta(days=1)),
+               "Automatic")
 
 
 def backfill(start, end):
-    """Bench console: backfill('2026-12-01', '2026-12-15'), inclusive."""
-    day, last = _date(start), _date(end)
-    if day > last:
-        raise ValueError("Start must not exceed end")
-    while day <= last:
-        sync_day(day)
-        frappe.db.commit()
-        day += timedelta(days=1)
+    """Bench console compatibility: replay a bounded range for all enabled companies."""
+    start, end = _range(start, end)
+    for company in frappe.get_all("RFID SQL Account", filters={"enabled": 1}, pluck="company"):
+        for offset in range((end - start).days + 1):
+            _company_day(company, start + timedelta(days=offset))
+            frappe.db.commit()

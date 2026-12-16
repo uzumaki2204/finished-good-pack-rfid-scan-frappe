@@ -17,7 +17,7 @@
     {
       "type": "Card Break",
       "label": "Operations & Reports",
-      "link_count": 4
+      "link_count": 6
     },
     {
       "type": "Link",
@@ -43,6 +43,18 @@
       "label": "RFID Booking Snapshot",
       "link_type": "DocType",
       "link_to": "RFID Booking Snapshot"
+    },
+    {
+      "type": "Link",
+      "label": "Finished Good Pack Archive",
+      "link_type": "DocType",
+      "link_to": "Finished Good Pack Archive"
+    },
+    {
+      "type": "Link",
+      "label": "Finished Good Pack Sync",
+      "link_type": "DocType",
+      "link_to": "Finished Good Pack Sync"
     },
     {
       "type": "Card Break",

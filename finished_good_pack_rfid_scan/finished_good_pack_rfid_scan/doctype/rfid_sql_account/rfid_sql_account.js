@@ -1,5 +1,28 @@
 frappe.ui.form.on("RFID SQL Account", {
 	refresh(frm) {
+		if (!frm.is_new() && frm.doc.enabled) {
+			frm.add_custom_button(__("Backfill Finished Good Packs"), () => {
+				const dialog = new frappe.ui.Dialog({
+					title: __("Backfill Finished Good Packs"),
+					fields: [
+						{ fieldname: "from_date", label: __("From Date"), fieldtype: "Date", reqd: 1 },
+						{ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", reqd: 1 },
+					],
+					primary_action_label: __("Start Backfill"),
+					primary_action(values) {
+						frappe.call({
+							method: "finished_good_pack_rfid_scan.pack_archive.start_backfill",
+							type: "POST",
+							args: { account: frm.doc.name, ...values },
+						}).then(({ message }) => {
+							dialog.hide();
+							frappe.set_route("Form", "Finished Good Pack Sync", message.run_id);
+						});
+					},
+				});
+				dialog.show();
+			}, __("Actions"));
+		}
 		frm.add_custom_button(__("Test Connection"), () => {
 			const args = {
 				server: frm.doc.server,

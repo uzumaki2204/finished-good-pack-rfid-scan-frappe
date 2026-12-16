@@ -1,0 +1,32 @@
+{
+  "doctype": "DocType",
+  "name": "Finished Good Pack Sync",
+  "module": "Finished Good Pack RFID Scan",
+  "autoname": "FG-PACK-SYNC-.########",
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "track_changes": 0,
+  "fields": [
+    {"fieldname": "company", "label": "Company", "fieldtype": "Link", "options": "Company", "reqd": 1, "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+    {"fieldname": "mode", "label": "Mode", "fieldtype": "Select", "options": "Automatic\nManual", "reqd": 1, "read_only": 1, "in_list_view": 1},
+    {"fieldname": "from_date", "label": "From Date", "fieldtype": "Date", "reqd": 1, "read_only": 1, "in_list_view": 1},
+    {"fieldname": "to_date", "label": "To Date", "fieldtype": "Date", "reqd": 1, "read_only": 1, "in_list_view": 1},
+    {"fieldname": "status", "label": "Status", "fieldtype": "Select", "options": "Queued\nRunning\nCompleted\nFailed", "reqd": 1, "read_only": 1, "in_list_view": 1, "in_standard_filter": 1},
+    {"fieldname": "requested_by", "label": "Requested By", "fieldtype": "Link", "options": "User", "read_only": 1},
+    {"fieldname": "started_at", "label": "Started At", "fieldtype": "Datetime", "read_only": 1},
+    {"fieldname": "finished_at", "label": "Finished At", "fieldtype": "Datetime", "read_only": 1},
+    {"fieldname": "last_completed_date", "label": "Last Completed Date", "fieldtype": "Date", "read_only": 1},
+    {"fieldname": "days_completed", "label": "Days Completed", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "source_cartons", "label": "Source Cartons", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "source_deletions", "label": "Source Deletions", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "archive_rows", "label": "Archive Rows Processed", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "archive_quantity", "label": "Quantity Processed", "fieldtype": "Int", "read_only": 1},
+    {"fieldname": "error_message", "label": "Error", "fieldtype": "Small Text", "read_only": 1}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "report": 1},
+    {"role": "RFID Scan Manager", "read": 1, "report": 1}
+  ],
+  "field_order": ["company", "mode", "from_date", "to_date", "status", "requested_by", "started_at", "finished_at", "last_completed_date", "days_completed", "source_cartons", "source_deletions", "archive_rows", "archive_quantity", "error_message"],
+  "title_field": "status"
+}

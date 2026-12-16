@@ -4,6 +4,8 @@ from datetime import date, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 from test_service import service  # loads Frappe stub when bench is unavailable
+import frappe
+frappe.whitelist = getattr(frappe, "whitelist", lambda **_kw: lambda func: func)
 from finished_good_pack_rfid_scan import hooks, pack_archive as archive
 
 
@@ -117,20 +119,77 @@ class ArchiveTests(unittest.TestCase):
             archive._batch(object(), 'COMP', [], [record])
         self.assertEqual(self.saved, {})
 
-    def test_daily_catches_up_and_checkpoints_only_success(self):
+    def test_manual_backfill_checks_dates_and_account_permission(self):
+        account = types.SimpleNamespace(name='ACCOUNT', company='COMP', enabled=1,
+                                        check_permission=MagicMock())
+        with patch.object(archive, '_source_today', return_value=date(2026, 12, 16)), \
+             patch.object(archive.frappe, 'get_doc', return_value=account), \
+             patch.object(archive.frappe, 'session', types.SimpleNamespace(user='manager'), create=True), \
+             patch.object(archive, '_queue', return_value='RUN-1') as queue:
+            result = archive.start_backfill('ACCOUNT', '2026-12-01', '2026-12-15')
+            self.assertEqual(result, {'run_id': 'RUN-1'})
+            account.check_permission.assert_called_once_with('write')
+            queue.assert_called_once_with(account, date(2026, 12, 1),
+                                          date(2026, 12, 15), 'Manual', 'manager')
+            for begin, end in [('2026-12-16', '2026-12-16'),
+                               ('2026-12-15', '2026-12-01'),
+                               ('2026-11-01', '2026-12-15'),
+                               ('bad', '2026-12-15')]:
+                with self.assertRaises(ValueError):
+                    archive.start_backfill('ACCOUNT', begin, end)
+            self.assertEqual(queue.call_count, 1)
+
+    def test_run_records_success_metrics_and_checkpoint(self):
+        run = types.SimpleNamespace(name='RUN-1', company='COMP', status='Queued',
+            mode='Automatic', from_date=date(2026, 12, 14), to_date=date(2026, 12, 15),
+            days_completed=0, source_cartons=0, source_deletions=0, archive_rows=0,
+            archive_quantity=0, save=MagicMock())
+        run.get = lambda key: getattr(run, key, None)
+        run.update = lambda values: run.__dict__.update(values)
+        self.db.sql.return_value = [(1,)]
+        self.db.get_value.return_value = date(2026, 12, 13)
+        self.db.set_value.side_effect = lambda doctype, name, *args, **kwargs: (
+            run.update(args[0]) if doctype == archive.RUN_DOCTYPE else None)
+        with patch.object(archive, '_source_today', return_value=date(2026, 12, 16)), \
+             patch.object(archive.frappe, 'get_doc', return_value=run), \
+             patch.object(archive.frappe, 'local', types.SimpleNamespace(site='site'), create=True), \
+             patch.object(archive, '_company_day', return_value={
+                 'source_cartons': 2, 'source_deletions': 1,
+                 'archive_rows': 3, 'archive_quantity': 24}) as read:
+            archive.run_sync(run.name)
+        self.assertEqual((run.status, run.days_completed, run.last_completed_date,
+                          run.source_cartons, run.source_deletions, run.archive_rows,
+                          run.archive_quantity), ('Completed', 2, date(2026, 12, 15), 4, 2, 6, 48))
+        self.assertEqual(read.call_count, 2)
+        self.assertEqual(self.db.commit.call_count, 4)
+
+    def test_run_failure_rolls_back_current_day_and_marks_failed(self):
+        run = types.SimpleNamespace(name='RUN-1', company='COMP', status='Queued',
+            mode='Manual', from_date=date(2026, 12, 15), to_date=date(2026, 12, 15),
+            days_completed=0, save=MagicMock())
+        self.db.sql.return_value = [(1,)]
+        with patch.object(archive, '_source_today', return_value=date(2026, 12, 16)), \
+             patch.object(archive.frappe, 'get_doc', return_value=run), \
+             patch.object(archive.frappe, 'local', types.SimpleNamespace(site='site'), create=True), \
+             patch.object(archive, '_company_day', side_effect=RuntimeError('password=secret')):
+            archive.run_sync(run.name)
+        self.assertEqual(run.status, 'Failed')
+        self.assertNotIn('secret', run.error_message)
+        self.db.rollback.assert_called_once()
+
+    def test_daily_queues_missing_days_without_overlapping_active_run(self):
         account = types.SimpleNamespace(name='ACCOUNT', company='COMP',
                                         archive_synced_through=date(2026, 12, 10))
         self.get_all.side_effect = lambda doctype, **kwargs: [account] if doctype == 'RFID SQL Account' else []
+        self.db.exists.side_effect = lambda doctype, name: doctype == 'DocType'
         with patch.object(archive, '_source_today', return_value=date(2026, 12, 16)), \
-             patch.object(archive, '_company_day') as run:
-            run.side_effect = lambda company, day: (_ for _ in ()).throw(RuntimeError('offline')) if day == date(2026, 12, 13) else None
-            with self.assertRaisesRegex(RuntimeError, 'offline'):
-                archive.daily()
-            self.assertEqual([call.args[1] for call in run.call_args_list],
-                             [date(2026, 12, 11) + timedelta(days=i) for i in range(3)])
-        self.assertEqual(self.db.commit.call_count, 2)
-        self.assertEqual([call.args[2] for call in self.db.set_value.call_args_list],
-                         ['archive_synced_through'] * 2)
+             patch.object(archive, '_queue') as queue, \
+             patch.object(archive, '_active_run', side_effect=[None, 'RUN-1']):
+            archive.daily()
+            queue.assert_called_once_with(account, date(2026, 12, 11),
+                                          date(2026, 12, 15), 'Automatic')
+            archive.daily()
+            queue.assert_called_once()
 
 
 if __name__ == '__main__':
