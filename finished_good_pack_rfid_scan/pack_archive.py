@@ -261,13 +261,14 @@ def _source_today():
     return datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
 
 
-def _range(start, end):
+def _range(start, end, *, include_today=False):
     try:
         start, end = _date(start), _date(end)
     except (TypeError, ValueError) as error:
         raise ValueError("Enter valid dates in YYYY-MM-DD format") from error
-    if start > end or end >= _source_today() or (end - start).days >= 31:
-        raise ValueError("Choose up to 31 completed SQL Server days in chronological order")
+    last = _source_today() if include_today else _source_today() - timedelta(days=1)
+    if start > end or end > last or (end - start).days >= 31:
+        raise ValueError("Choose up to 31 SQL Server days in chronological order within allowed dates")
     return start, end
 
 
@@ -298,7 +299,10 @@ def start_backfill(account: str, from_date: str, to_date: str):
     config.check_permission("write")
     if not config.enabled:
         raise ValueError("Enable the RFID SQL Account first")
-    start, end = _range(from_date, to_date)
+    try:
+        start, end = _range(from_date, to_date, include_today=True)
+    except ValueError as error:
+        frappe.throw(str(error), frappe.ValidationError)
     return {"run_id": _queue(config, start, end, "Manual", frappe.session.user)}
 
 
@@ -319,7 +323,7 @@ def run_sync(run_id):
         run.status, run.started_at = "Running", frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
         frappe.db.commit()  # nosemgrep: frappe-manual-commit -- expose Running while worker reads source.
-        start, end = _range(run.from_date, run.to_date)
+        start, end = _range(run.from_date, run.to_date, include_today=run.mode == "Manual")
         for offset in range((end - start).days + 1):
             day = start + timedelta(days=offset)
             stats = _company_day(run.company, day)
@@ -365,7 +369,7 @@ def daily():
 
 def backfill(start, end):
     """Bench console compatibility: replay a bounded range for all enabled companies."""
-    start, end = _range(start, end)
+    start, end = _range(start, end, include_today=True)
     for company in frappe.get_all("RFID SQL Account", filters={"enabled": 1}, pluck="company"):
         for offset in range((end - start).days + 1):
             _company_day(company, start + timedelta(days=offset))

@@ -6,7 +6,8 @@ frappe.ui.form.on("RFID SQL Account", {
 					title: __("Backfill Finished Good Packs"),
 					fields: [
 						{ fieldname: "from_date", label: __("From Date"), fieldtype: "Date", reqd: 1 },
-						{ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", reqd: 1 },
+						{ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", reqd: 1,
+							default: frappe.datetime.get_today() },
 					],
 					primary_action_label: __("Start Backfill"),
 					primary_action(values) {

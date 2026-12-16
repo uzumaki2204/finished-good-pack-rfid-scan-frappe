@@ -81,7 +81,49 @@ def after_migrate():
     ensure_page()
     ensure_indexes()
     ensure_default_list_view_settings()
+    ensure_archive_navigation()
     frappe.clear_cache()
+
+
+def ensure_archive_navigation():
+    links = ("Finished Good Pack Archive", "Finished Good Pack Sync")
+    name = "Finished Good Pack RFID Scan"
+    if not all(frappe.db.exists("DocType", doctype) for doctype in links):
+        return
+    for sidebar_type in ("Sidebar", "Workspace Sidebar"):
+        if not frappe.db.exists("DocType", sidebar_type) or not frappe.db.exists(sidebar_type, name):
+            continue
+        sidebar = frappe.get_doc(sidebar_type, name)
+        if sidebar.module != name or getattr(sidebar, "app", None) not in (None, "finished_good_pack_rfid_scan"):
+            continue
+        existing = {item.link_to for item in sidebar.items if item.link_type == "DocType"}
+        missing = [doctype for doctype in links if doctype not in existing]
+        for doctype in missing:
+            sidebar.append("items", {"type": "Link", "label": doctype,
+                "link_type": "DocType", "link_to": doctype, "icon": "package"})
+        if missing:
+            sidebar.save(ignore_permissions=True)
+    if frappe.db.exists("DocType", "Workspace") and frappe.db.exists("Workspace", name):
+        workspace = frappe.get_doc("Workspace", name)
+        if workspace.module == name and workspace.public and not workspace.for_user:
+            existing = {item.link_to for item in workspace.links if item.link_type == "DocType"}
+            missing = [doctype for doctype in links if doctype not in existing]
+            if missing:
+                card = next((item for item in workspace.links if item.type == "Card Break"
+                             and item.label == "Operations & Reports"), None)
+                if card:
+                    for doctype in missing:
+                        item = workspace.append("links", {"type": "Link", "label": doctype,
+                            "link_type": "DocType", "link_to": doctype})
+                        workspace.links.remove(item)
+                        index = next((i for i, row in enumerate(workspace.links)
+                                      if row.type == "Card Break" and row.label != card.label),
+                                     len(workspace.links))
+                        workspace.links.insert(index, item)
+                    card.link_count = int(card.link_count or 0) + len(missing)
+                    for index, item in enumerate(workspace.links, 1):
+                        item.idx = index
+                    workspace.save(ignore_permissions=True)
 
 
 def ensure_indexes():

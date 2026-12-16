@@ -131,13 +131,21 @@ class ArchiveTests(unittest.TestCase):
             account.check_permission.assert_called_once_with('write')
             queue.assert_called_once_with(account, date(2026, 12, 1),
                                           date(2026, 12, 15), 'Manual', 'manager')
-            for begin, end in [('2026-12-16', '2026-12-16'),
-                               ('2026-12-15', '2026-12-01'),
-                               ('2026-11-01', '2026-12-15'),
-                               ('bad', '2026-12-15')]:
-                with self.assertRaises(ValueError):
-                    archive.start_backfill('ACCOUNT', begin, end)
-            self.assertEqual(queue.call_count, 1)
+            self.assertEqual(archive.start_backfill('ACCOUNT', '2026-12-07', '2026-12-16'),
+                             {'run_id': 'RUN-1'})
+            queue.assert_called_with(account, date(2026, 12, 7),
+                                     date(2026, 12, 16), 'Manual', 'manager')
+            with patch.object(archive.frappe, 'throw', side_effect=ValueError, create=True), \
+                 patch.object(archive.frappe, 'ValidationError', ValueError, create=True):
+                for begin, end in [('2026-12-17', '2026-12-17'),
+                                   ('2026-12-15', '2026-12-01'),
+                                   ('2026-11-01', '2026-12-15'),
+                                   ('bad', '2026-12-15')]:
+                    with self.assertRaises(ValueError):
+                        archive.start_backfill('ACCOUNT', begin, end)
+            self.assertEqual(queue.call_count, 2)
+            with self.assertRaises(ValueError):
+                archive._range('2026-12-16', '2026-12-16')
 
     def test_run_records_success_metrics_and_checkpoint(self):
         run = types.SimpleNamespace(name='RUN-1', company='COMP', status='Queued',
