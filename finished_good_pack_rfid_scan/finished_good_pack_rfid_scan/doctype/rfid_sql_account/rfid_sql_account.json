@@ -68,7 +68,14 @@
       "fieldtype": "Check",
       "default": "0",
       "description": "Enable only when SQL Server uses a certificate that the Frappe host cannot validate."
+    },
+    {
+      "fieldname": "archive_synced_through",
+      "label": "Pack Archive Synced Through",
+      "fieldtype": "Date",
+      "read_only": 1
     }
+
   ],
   "permissions": [
     {
@@ -94,7 +101,8 @@
     "username",
     "password",
     "driver",
-    "trust_server_certificate"
+    "trust_server_certificate",
+    "archive_synced_through"
   ],
   "title_field": "company"
 }

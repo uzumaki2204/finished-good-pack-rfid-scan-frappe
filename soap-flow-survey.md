@@ -215,6 +215,59 @@ SOAP liên quan gồm `UserLogin`, `ChangeUserPassword`, `GetUser*`, `SaveUser`,
 
 Schema và procedure xác nhận được các miền dữ liệu chính: booking/container, pack/RFID, PO/DO/set và metal check. Dependency phía SQL hỗ trợ mạnh cho ánh xạ SOAP theo chức năng, đặc biệt hai operation xác nhận carton vào container. Tuy vậy, liên kết giữa SOAP và database vẫn là ánh xạ theo hợp đồng WSDL cộng với dependency SQL; muốn chứng minh đầy đủ luồng runtime cần kiểm tra mã server ASMX hoặc log truy vấn được phép chia sẻ.
 
+### 7.6 Khảo sát dữ liệu đóng thùng thực tế và phương án lưu hằng ngày (2026-12-16)
+Đã kết nối trực tiếp named instance `192.168.1.249\RFID_HOAN_THANH`, database `UNIQLO` bằng ODBC Driver 17, `Encrypt=yes;TrustServerCertificate=yes;ApplicationIntent=ReadOnly`; chỉ chạy `SELECT` vào bảng nghiệp vụ và catalog, không gọi procedure, không ghi dữ liệu. Login được thử có quyền `SELECT` trên `T_PACK`, `T_PACK_DETAIL`, `T_PACK_DELETE`, `T_PACK_RECORD`. Không lưu thông tin đăng nhập trong tài liệu hoặc mã nguồn. Thời gian server khi kiểm tra: 2026-12-16 10:12, lệch UTC +07:00. Số liệu là snapshot của database đang hoạt động, thay đổi giữa các truy vấn.
+
+| Nguồn | Kết quả khảo sát | Vai trò |
+| --- | --- | --- |
+| `dbo.T_PACK` | Khoảng 278,7 nghìn carton, `InnerPackNum` là PK; 100% `ScanType='RFID'`, `IsDel=0`; `CreateTime` từ 2025-07-25 đến hiện tại. `ModifyTime` và `DeleteTime` đều NULL ở thời điểm khảo sát. | Header carton, số carton hiển thị `DispPackNum`, PO `OrderNo`, `DONo`, `SetCode`, `SampleCode`, `QtyPerSet`, `PackType`, `Factory`, `WorkShop`, `packkey`, `SSCC`, `CreateTime`, cờ xóa. `SSCC` rỗng ở toàn bộ dòng khảo sát; không dùng làm khóa. |
+| `dbo.T_PACK_DETAIL` | Khoảng 988 nghìn RFID thuộc khoảng 82,9 nghìn carton; PK `RFID` (`binary(32)`), `CreateTime` từ 2026-06-19. Mọi dòng có `SKUCode` và `IsDel=0` trong snapshot. | RFID/SKU, trạng thái kiểm kim (`IsMetalCheck`, `MetalCheckTime`), thời điểm tạo/xóa; liên kết `InnerPackNum`. RFID cũ trước 2026-06-19 không có trong bảng này; không suy diễn rằng carton cũ không chứa hàng. |
+| `dbo.T_PACK_DELETE`, `dbo.T_PACK_DETAIL_DELETE` | Khoảng 70,6 nghìn và 83,7 nghìn bản ghi lịch sử xóa; `ID` là PK, `OperateTime` là thời điểm sự kiện. Ngày 2026-12-15 có 21 sự kiện xóa carton (21 `InnerPackNum`). Không có carton xóa nào còn cùng `InnerPackNum` trong `T_PACK` tại lúc kiểm tra. | Phải nhập để phản ánh xóa sau khi đã sao lưu; chỉ lấy `T_PACK` sẽ bỏ sót carton biến mất. |
+| `dbo.T_PACK_RECORD`, `dbo.T_PACK_DETAIL_RECORD` | Có sự kiện `Type=0` và `Type=2` trong ngày khảo sát; PK `ID`, có `OperateTime`. | Nhật ký bổ sung để đối chiếu, không coi là danh sách carton hiện hành vì có thể lặp lại/có trạng thái cũ. |
+
+Mẫu tải: 2026-12-15 có 794 carton mới, 9.368 dòng chi tiết sản phẩm; 2026-12-14 có 735 carton, 8.940 dòng chi tiết. Với hai ngày này, 1.529 carton được tạo đều có detail; số detail mỗi carton bằng `QtyPerSet`. Đây chỉ là đối soát mẫu, không bảo đảm toàn bộ lịch sử. Khoảng 145 nghìn carton `T_PACK` có `CreateTime` trước 2026-06-19, trong khi bảng detail hiện hành không có dòng nào trước ngày đó. Không thấy index với cột khóa `CreateTime`/`ModifyTime`/`DeleteTime` của `T_PACK`, cũng không thấy index trên `OperateTime` ở `T_PACK_DELETE`/`T_PACK_RECORD`; quét theo ngày trên bảng hiện có có thể tốn tài nguyên. `T_PACK_DETAIL` có index theo `CreateTime` và `InnerPackNum`.
+
+**Quy tắc mã nghiệp vụ do người dùng xác nhận:** `T_PACK.SampleCode` mới là mã gốc dùng cho báo cáo; lấy hai ký tự đầu làm **mã thị trường**, phần còn lại làm **mã hàng**. Ví dụ `01217H060C` ⇒ thị trường `01`, mã hàng `217H060C`; `01317H001A` ⇒ `01` / `317H001A`; `25217H001B` ⇒ `25` / `217H001B`. `V_Pack.ItemCode` như `211-491661(71-21)` là mã sản phẩm khác, không thay cho mã hàng này. `ShipToPortCode`/`ShipToPort` là cảng đến, không dùng để suy ra mã thị trường. Chỉ tách mã khi `SampleCode` có ít nhất 3 ký tự; mã thiếu hoặc ngắn cần ghi nhận lỗi thay vì tự đoán.
+
+Mẫu ngày 2026-12-15 sau khi tách mã và nhóm `V_PackDetail` theo màu/size (không lấy giá trị RFID):
+
+| `InnerPackNum` / số thùng | Mã gốc | Thị trường | Mã hàng | `ColorCode` | `Color` | `SizeCode` | `Size` | Số lượng |
+| --- | --- | --- | --- | --- | --- | --- | --- | ---: |
+| `1498765` / `00910` | `01217H060C` | `01` | `217H060C` | `37` | BROWN | `006` | XL | 12 |
+| `1498762` / `01756` | `01217H060C` | `01` | `217H060C` | `37` | BROWN | `005` | L | 12 |
+| `1498749` / `00310` | `01317H001A` | `01` | `317H001A` | `30` | NATURAL | `005` | L | 24 |
+| `1498747` / `00158` | `01317H001A` | `01` | `317H001A` | `30` | NATURAL | `005` | L | 24 |
+| `1498740` / `00006` | `25217H001B` | `25` | `217H001B` | `00` | WHITE | `003` | S | 8 |
+
+Dữ liệu trả về/Frappe bắt buộc gồm **cả** `ColorCode`, `Color`, `SizeCode`, `Size`, số lượng nhóm, mã hàng, mã thị trường và khóa carton/PO/DO/ngày để đối soát. Giữ mã màu/size dạng chuỗi để không mất số 0 đầu (`00`, `006`); không dùng tên thay mã hoặc ngược lại. Không cần lưu mã RFID. Với carton cũ không có detail, `QtyPerSet` cho tổng thùng nhưng không chứng minh được phân bố màu/size; đánh dấu chưa có chi tiết.
+
+**Đồng bộ vào Frappe:** Đã thêm job `daily_long` và DocType `Finished Good Pack Archive` theo quy tắc dưới đây; cần migrate và cấu hình tài khoản SQL trên site trước khi chạy. Chưa thực hiện backfill dữ liệu cũ.
+1. Chốt phạm vi nghiệp vụ: nguồn trên là carton **đã được tạo/đóng gói**, không phải xác nhận **đã sản xuất xong** hoặc **đã xuất hàng**. Nếu yêu cầu là hoàn tất sản xuất, cần đối chiếu trạng thái công đoạn với chủ hệ thống. Nếu cần biết đã tải container, đọc `T_CONTAINER_PACK` riêng; không dùng thời điểm tải làm thời điểm đóng gói.
+2. Backfill carton hiện hành theo `T_PACK.InnerPackNum`, phân trang/đọc theo khóa ngoài giờ vận hành. Đếm và nhóm detail theo `InnerPackNum`, `ColorCode`/`Color`, `SizeCode`/`Size`/`SKUCode` trong SQL; không chuyển/lưu mã RFID trong Frappe. Với carton trước 2026-06-19 không có detail, đánh dấu thiếu phân bố màu/size, vẫn giữ `QtyPerSet` làm tổng thùng. Thùng bị xóa đọc `T_PACK_DELETE` + `T_PACK_DETAIL_DELETE`, giữ trạng thái xóa. Dùng tài khoản SQL chỉ có `SELECT` và kết nối qua mạng tin cậy/TLS với chứng chỉ được xác thực trước khi vận hành.
+3. Job hằng ngày chạy sau khi ngày SQL (+07:00) kết thúc: đọc `T_PACK` với `CreateTime >= ? AND CreateTime < ?`, nhóm detail của các carton chọn và tái đọc carton có detail phát sinh muộn theo `T_PACK_DETAIL.CreateTime`. Đọc sự kiện xóa qua `T_PACK_DELETE.OperateTime` theo khoảng nửa mở `[đầu ngày, đầu ngày sau)`. Job bắt kịp ngày thiếu kể từ checkpoint, chạy lại ba ngày gần nhất, ghi checkpoint sau từng ngày thành công; cần backfill thủ công nếu chậm hơn ba ngày. Upsert theo Company + `InnerPackNum` + nhóm màu/size/SKU, lưu sự kiện xóa gần nhất qua `T_PACK_DELETE.ID`. Không log credentials; giữ bản ghi xóa để đối soát.
+4. Đối soát số carton, tổng `QtyPerSet`, tổng chi tiết đã nhóm và số sự kiện xóa mỗi ngày; cảnh báo khi thiếu/trùng, lưu lỗi từng batch và cho chạy lại. `T_PACK` không có thời điểm sửa đáng tin trong snapshot, vì vậy watermark `ModifyTime` sẽ bỏ sót cập nhật; cần định kỳ đối chiếu lại carton hiện hành theo khóa và nhật ký `T_PACK_RECORD`. Đánh giá tải SQL với DBA trước khi chạy daily/backfill; cân nhắc index thời gian trên nguồn **chỉ khi DBA phê duyệt**, không tự tạo index.
+
+Truy vấn kiểm tra ngày mẫu (chỉ đọc, tham số hóa khi đưa vào job):
+```sql
+SELECT p.InnerPackNum, p.DispPackNum, p.OrderNo, p.DONo, p.SetCode,
+       p.SampleCode, LEFT(p.SampleCode, 2) AS MarketCode,
+       SUBSTRING(p.SampleCode, 3, LEN(p.SampleCode)) AS ProductCode,
+       p.QtyPerSet, p.IsDel, p.CreateTime
+FROM dbo.T_PACK AS p
+WHERE p.CreateTime >= ? AND p.CreateTime < ?;
+
+SELECT d.InnerPackNum, d.SKUCode, d.ColorCode, d.Color,
+       d.SizeCode, d.Size, COUNT_BIG(*) AS Quantity
+FROM dbo.V_PackDetail AS d
+WHERE d.InnerPackNum = ? AND d.IsDel = 0
+GROUP BY d.InnerPackNum, d.SKUCode, d.ColorCode, d.Color, d.SizeCode, d.Size;
+
+SELECT x.ID, x.InnerPackNum, x.OperateTime, x.Type
+FROM dbo.T_PACK_DELETE AS x
+WHERE x.OperateTime >= ? AND x.OperateTime < ?;
+```
+`V_PackDetail` đã cung cấp màu/size trong truy vấn mẫu; cần kiểm tra join bên trong view không nhân số lượng trên các carton khác và đánh giá plan/tải trước khi vận hành. Trước triển khai cần quyết định retention, phân quyền xem dữ liệu, cách xử lý carton bị xóa, và có cần backfill toàn bộ lịch sử hay chỉ từ ngày bắt đầu đồng bộ.
+
 ## 8. Catalog 245 operation
 
 Ký hiệu:

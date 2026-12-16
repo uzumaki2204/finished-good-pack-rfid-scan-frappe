@@ -2,6 +2,13 @@
 
 App độc lập cho quét RFID thành phẩm theo booking. Module **Finished Good Pack RFID Scan** xuất hiện trong Desk; trang `/finished-good-pack-rfid-scan` bố trí một cột giữa màn hình trên điện thoại, có logo và nút header dạng icon. Giao diện dùng nền Desk/Bootstrap của Frappe và CSS riêng được giới hạn trong `#rfid-app`. Patch cập nhật HTML của Web Page khi nâng cấp app.
 
+## Lưu trữ finished-good-pack hằng ngày
+Sau khi migrate, scheduler `daily_long` đồng bộ các ngày SQL Server đã kết thúc (+07:00) vào DocType **Finished Good Pack Archive**. Nguồn: **RFID SQL Account** đang bật theo Company; cần quyền `SELECT` trên `T_PACK`, `T_PACK_DETAIL`, `V_PackDetail`, `T_PACK_DELETE`, `T_PACK_DETAIL_DELETE`, `T_ORDER_DETAIL`, `T_SET_DETAIL`. Không ghi vào SQL Server. Cấu hình tài khoản SQL phải có trong Frappe; không đưa mật khẩu vào mã nguồn.
+
+Mỗi dòng lưu `InnerPackNum`, PO/DO, ngày đóng, mã thị trường (hai ký tự đầu `SampleCode`), mã hàng (phần còn lại), `ColorCode`/`Color`, `SizeCode`/`Size`, SKU và số lượng nhóm. Mã màu/size là chuỗi để giữ số 0 đầu. Không lưu RFID. Thùng không có detail được giữ tổng `QtyPerSet` nhưng `detail_available=0`, màu/size trống. Khi có sự kiện `T_PACK_DELETE`, thùng được đánh dấu `is_deleted=1`/`deleted_at`; nếu đã bị xóa trước khi đồng bộ, app đọc header từ lịch sử xóa và nhóm màu/size từ `T_PACK_DETAIL_DELETE`. Danh sách mặc định gồm cả dòng đã xóa; lọc `is_deleted=0` khi báo cáo sản lượng còn hiệu lực.
+
+Lần chạy đầu lấy ba ngày trước hiện tại. Sau đó job bắt kịp từng ngày còn thiếu, chạy lại ba ngày gần nhất để nhận detail/xóa muộn; checkpoint `archive_synced_through` trên **RFID SQL Account** chỉ tiến sau khi một ngày lưu thành công. Chạy lại >3 ngày với `backfill` khi phát hiện điều chỉnh/xóa đến muộn hơn cửa sổ này. Để nhập ngày cũ, chạy `bench --site <site> execute finished_good_pack_rfid_scan.pack_archive.backfill --kwargs '{"start":"2026-12-01","end":"2026-12-15"}'` từ máy bench và chọn ngày phù hợp. Chạy lại an toàn; giám sát job/số dòng, tránh backfill lớn giờ sản xuất. `T_PACK.CreateTime`/`T_PACK_DELETE.OperateTime` chưa có index thời gian ở nguồn; cần DBA đánh giá tải, không tự tạo index. Tham khảo [khảo sát SQL](soap-flow-survey.md#76-khảo-sát-dữ-liệu-đóng-thùng-thực-tế-và-phương-án-lưu-hằng-ngày-2026-12-16).
+
 ## Phạm vi dữ liệu
 
 - Từ bản `0.1.75`, Frappe đọc booking header, thùng được phân bổ, mapping pack và RFID trực tiếp từ SQL Server. App không gọi SOAP và không có SOAP fallback. **RFID SQL Account** là cấu hình nguồn dữ liệu bắt buộc theo Company.

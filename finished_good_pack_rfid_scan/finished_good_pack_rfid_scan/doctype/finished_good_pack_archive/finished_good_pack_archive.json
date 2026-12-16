@@ -1,0 +1,40 @@
+{
+  "doctype": "DocType",
+  "name": "Finished Good Pack Archive",
+  "module": "Finished Good Pack RFID Scan",
+  "autoname": "field:archive_key",
+  "sort_field": "packed_at",
+  "sort_order": "DESC",
+  "track_changes": 0,
+  "fields": [
+    {"fieldname": "archive_key", "label": "Archive Key", "fieldtype": "Data", "length": 64, "reqd": 1, "unique": 1, "hidden": 1},
+    {"fieldname": "company", "label": "Company", "fieldtype": "Link", "options": "Company", "reqd": 1, "in_standard_filter": 1},
+    {"fieldname": "inner_pack_num", "label": "Source Pack ID", "fieldtype": "Data", "length": 100, "reqd": 1, "in_list_view": 1},
+    {"fieldname": "disp_pack_num", "label": "Carton Number", "fieldtype": "Data", "length": 100, "in_list_view": 1},
+    {"fieldname": "order_no", "label": "PO", "fieldtype": "Data", "length": 100},
+    {"fieldname": "do_no", "label": "DO", "fieldtype": "Data", "length": 100},
+    {"fieldname": "set_code", "label": "Set Code", "fieldtype": "Data", "length": 100},
+    {"fieldname": "sample_code", "label": "Sample Code", "fieldtype": "Data", "length": 100},
+    {"fieldname": "market_code", "label": "Market Code", "fieldtype": "Data", "length": 2, "in_list_view": 1},
+    {"fieldname": "product_code", "label": "Product Code", "fieldtype": "Data", "length": 98, "in_list_view": 1},
+    {"fieldname": "sku_code", "label": "SKU Code", "fieldtype": "Data", "length": 100},
+    {"fieldname": "color_code", "label": "Color Code", "fieldtype": "Data", "length": 100, "in_list_view": 1},
+    {"fieldname": "color_name", "label": "Color", "fieldtype": "Data", "length": 140},
+    {"fieldname": "size_code", "label": "Size Code", "fieldtype": "Data", "length": 100, "in_list_view": 1},
+    {"fieldname": "size_name", "label": "Size", "fieldtype": "Data", "length": 140},
+    {"fieldname": "quantity", "label": "Quantity", "fieldtype": "Int", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "carton_quantity", "label": "Carton Quantity", "fieldtype": "Int", "reqd": 1},
+    {"fieldname": "detail_available", "label": "Color/Size Available", "fieldtype": "Check", "default": "0"},
+    {"fieldname": "packed_at", "label": "Packed At", "fieldtype": "Datetime", "reqd": 1, "in_list_view": 1},
+    {"fieldname": "is_deleted", "label": "Deleted in Source", "fieldtype": "Check", "default": "0", "in_standard_filter": 1},
+    {"fieldname": "deleted_at", "label": "Deleted At", "fieldtype": "Datetime"},
+    {"fieldname": "source_delete_id", "label": "Source Delete ID", "fieldtype": "Data", "length": 40},
+    {"fieldname": "synced_at", "label": "Synced At", "fieldtype": "Datetime", "reqd": 1}
+  ],
+  "permissions": [
+    {"role": "System Manager", "read": 1, "report": 1},
+    {"role": "RFID Scan Manager", "read": 1, "report": 1}
+  ],
+  "field_order": ["archive_key", "company", "inner_pack_num", "disp_pack_num", "order_no", "do_no", "set_code", "sample_code", "market_code", "product_code", "sku_code", "color_code", "color_name", "size_code", "size_name", "quantity", "carton_quantity", "detail_available", "packed_at", "is_deleted", "deleted_at", "source_delete_id", "synced_at"],
+  "title_field": "disp_pack_num"
+}
