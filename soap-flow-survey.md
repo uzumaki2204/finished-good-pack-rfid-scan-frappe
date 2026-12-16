@@ -268,6 +268,27 @@ WHERE x.OperateTime >= ? AND x.OperateTime < ?;
 ```
 `V_PackDetail` đã cung cấp màu/size trong truy vấn mẫu; cần kiểm tra join bên trong view không nhân số lượng trên các carton khác và đánh giá plan/tải trước khi vận hành. Trước triển khai cần quyết định retention, phân quyền xem dữ liệu, cách xử lý carton bị xóa, và có cần backfill toàn bộ lịch sử hay chỉ từ ngày bắt đầu đồng bộ.
 
+### 7.7 Trạng thái Load Cont và thùng trong container (khảo sát 2026-12-16)
+
+Khảo sát trực tiếp `UNIQLO` bằng `SELECT` chỉ đọc trên schema, định nghĩa view/procedure và dữ liệu mẫu. Ảnh phần mềm có bộ lọc booking `Created`, `Pre Loading`, `Pre Loading Finished`, `Truck Loading`, `Shipped`. Hai bảng trạng thái trong nguồn là `T_BOOKING.BookingShipStatus` và `T_CONTAINER.ContainerShipStatus`. `V_Booking.T_BookingShipStatus` là mã booking dạng chuỗi; `V_Booking.BookingShipStatus` lại là **MIN** trạng thái các container, không nên nhầm hai cột. Ảnh booking `B26121100002`, `B26121000005`, `B26100200006`, `B26092400001` hiển thị `Truck Loading`; cả bốn có `T_BOOKING.BookingShipStatus=3` trong nguồn. Mã `2` xuất hiện với booking còn ở giai đoạn trước khi tải, tương ứng ứng viên `Pre Loading Finished`; chưa thấy mã `0`/`1` trên booking/container hiện hành, nên chưa thể chứng minh quy tắc `Created`/`Pre Loading` ở DB từ snapshot này. Đối chiếu thêm UI/server gốc nếu cần hai trạng thái sớm đó.
+
+**Hai mốc độc lập cho mỗi thùng:** `T_CONTAINER_PACK(InnerPackNum, InnerContainerId, IsDel=0, ActShipTime)` là liên kết thùng **đã quét xếp lên container**; SQL của `CheckPackageWithContainer*` chèn `ActShipTime=GETDATE()` và đổi trạng thái container/booking sang `3`, không xác nhận đã rời kho. `T_CONTAINER(ContainerShipStatus=4, ActEFD IS NOT NULL, IsDel=0)` là chỉ báo **Shipped theo phần mềm nguồn**, ngày `ActEFD` không có giờ. `3` là `Truck Loading` khi thùng đã xếp. Không có liên kết thì thùng `Not Loaded` dù booking liên quan có trạng thái khác; thiếu/xung đột mã hoặc nhiều container phải là `Unknown`, không đoán đã xuất. `T_BOOKING_CONTAINER` nối container với booking nhưng có thể thiếu; `BookingShipStatus` chỉ là trạng thái booking, không thay trạng thái thùng. `T_CONTAINER_RECORD` không có dòng lúc kiểm tra. Không có bằng chứng vận đơn/giao hàng đích đến chỉ từ cờ `4`.
+
+Snapshot 2026-12-16 khoảng 13:24 (+07:00): 231.355 liên kết thùng-container đang hiệu lực, tất cả có `ActShipTime`; 3.107 liên kết thuộc container mã `3`, 228.248 thuộc mã `4`. Container chưa xóa: mã `2` có 1.438 (không có `ActEFD`), mã `3` có 968 (không có `ActEFD`), mã `4` có 1.051 (đều có `ActEFD`). Booking chưa xóa: mã `2` có 637, mã `3` có 17, mã `4` có 917. Có 1.713 container không có liên kết booking đang hiệu lực theo điều kiện `IsDel=0, IsVirtual=0`; không suy ra booking từ số container. Không thấy thùng nào có trên một liên kết `T_CONTAINER_PACK` hiệu lực ở snapshot, nhưng vẫn phải xử lý nếu sau này xảy ra. Năm thùng mẫu (`1498765`, `1498762`, `1498749`, `1498747`, `1498740`) chưa có liên kết container ở lần kiểm tra. Thùng `1498900` tải lúc 2026-12-16 12:33, container mã `3`, `ActEFD=NULL`, booking mã `3`; thùng `1498114` tải lúc 2026-12-15 08:51, container mã `4`, `ActEFD=2026-12-15`, booking mã `4`.
+
+Truy vấn mẫu theo **khóa `InnerPackNum`** (không dùng `DispPackNum` vì không duy nhất; tham số hóa):
+```sql
+SELECT cp.InnerPackNum, cp.ActShipTime, c.InnerContainerId, c.DispContainerId,
+       c.ContainerShipStatus, c.ActEFD, b.InnerBookingId, b.BookingShipStatus
+FROM dbo.T_CONTAINER_PACK AS cp
+JOIN dbo.T_CONTAINER AS c ON c.InnerContainerId = cp.InnerContainerId AND c.IsDel = 0
+LEFT JOIN dbo.T_BOOKING_CONTAINER AS bc ON bc.InnerContainerId = c.InnerContainerId
+    AND bc.IsDel = 0 AND bc.IsVirtual = 0
+LEFT JOIN dbo.T_BOOKING AS b ON b.InnerBookingId = bc.InnerBookingId AND b.IsDel = 0
+WHERE cp.InnerPackNum = ? AND cp.IsDel = 0;
+```
+`T_CONTAINER_PACK` có PK `(InnerContainerId, InnerPackNum)` nhưng không có leading index `InnerPackNum` trong khảo sát; đọc hàng loạt theo pack có thể quét bảng. `T_CONTAINER.ActEFD`/`ModifyTime` và `T_CONTAINER_PACK.ActShipTime` không có index thời gian; DBA cần xem plan trước khi backfill lớn, không tự sửa DB nguồn. Kết quả chỉ phản ánh **trạng thái hiện tại lúc đọc**, không phải trạng thái lịch sử tại ngày đóng thùng. Đồng bộ Frappe lưu `load_status` theo thùng (`Not Loaded` / `Truck Loading` / `Shipped` / `Unknown`), đồng thời lưu mã và nhãn `booking_status` độc lập; không áp bộ lọc booking `Pre Loading Finished` cho thùng chưa xếp. Job cập nhật thùng đóng ngày cũ nếu `ActShipTime`, `ActEFD` hoặc `ModifyTime` trong ngày đồng bộ; chạy lại khoảng gần nhất để nhận thay đổi muộn. Những thay đổi nguồn ngoài cửa sổ hoặc không cập nhật cột thời gian cần backfill/đối soát lại; backfill một khoảng chỉ làm mới thùng đã lưu hoặc có hoạt động trong khoảng ấy. Thùng xóa không còn liên kết container phải giữ `is_deleted` độc lập và đặt trạng thái `Unknown`; không suy ra thùng đó chưa từng xuất.
+
 ## 8. Catalog 245 operation
 
 Ký hiệu:

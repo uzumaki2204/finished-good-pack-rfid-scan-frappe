@@ -13,7 +13,8 @@ RUN_DOCTYPE = "Finished Good Pack Sync"
 BATCH = 100
 SOURCE_OBJECTS = ("dbo.T_PACK", "dbo.T_PACK_DETAIL", "dbo.V_PackDetail",
                   "dbo.T_PACK_DELETE", "dbo.T_PACK_DETAIL_DELETE",
-                  "dbo.T_ORDER_DETAIL", "dbo.T_SET_DETAIL")
+                  "dbo.T_ORDER_DETAIL", "dbo.T_SET_DETAIL", "dbo.T_CONTAINER_PACK",
+                  "dbo.T_CONTAINER", "dbo.T_BOOKING_CONTAINER", "dbo.T_BOOKING")
 
 
 def _key(company, pack, sku, color, size):
@@ -44,6 +45,16 @@ def _ids(cursor, table, field, start, end):
     return {str(row["InnerPackNum"]) for row in _rows(cursor,
         f"SELECT DISTINCT InnerPackNum FROM {table} WHERE {field} >= ? AND {field} < ?",
         (start, end))}
+
+
+def _container_change_ids(cursor, start, end):
+    return {str(row["InnerPackNum"]) for row in _rows(cursor, """
+        SELECT cp.InnerPackNum FROM dbo.T_CONTAINER c
+        JOIN dbo.T_CONTAINER_PACK cp ON cp.InnerContainerId = c.InnerContainerId
+            AND cp.IsDel = 0
+        WHERE (c.ActEFD >= ? AND c.ActEFD < ?)
+            OR (c.ModifyTime >= ? AND c.ModifyTime < ?)
+    """, (start, end, start, end))}
 
 
 def _deleted(cursor, start, end):
@@ -115,8 +126,10 @@ def _header(record):
     }
 
 
-def _save(company, record, groups, raw_total, deleted=False, delete_id=None, deleted_at=None):
+def _save(company, record, groups, raw_total, deleted=False, delete_id=None, deleted_at=None,
+          shipping=None):
     header = _header(record)
+    shipping = shipping or _shipping(None, deleted=deleted)
     if not deleted and not raw_total and frappe.db.exists(DOCTYPE,
             {"company": company, "inner_pack_num": header["inner_pack_num"],
              "detail_available": 1}):
@@ -152,6 +165,7 @@ def _save(company, record, groups, raw_total, deleted=False, delete_id=None, del
                       detail_available=int(not group.get("unavailable", False)),
                       is_deleted=int(deleted), deleted_at=deleted_at if deleted else None,
                       source_delete_id=str(delete_id) if deleted else None, synced_at=now)
+        values.update(shipping)
         if frappe.db.exists(DOCTYPE, key):
             frappe.db.set_value(DOCTYPE, key, values, update_modified=False)
         else:
@@ -161,6 +175,67 @@ def _save(company, record, groups, raw_total, deleted=False, delete_id=None, del
         if old not in keys:
             frappe.delete_doc(DOCTYPE, old, ignore_permissions=True)
     return len(groups), header["carton_quantity"]
+
+def _shipping(row, deleted=False):
+    status = row["ContainerShipStatus"] if row else None
+    if not row:
+        label = "Unknown" if deleted else "Not Loaded"
+    elif (row["Links"] != 1 or row["Bookings"] > 1 or row["ContainerIsDel"] != 0
+          or not row["ActShipTime"] or status not in (3, 4)):
+        label = "Unknown"
+    elif status == 4:
+        label = "Shipped" if row["ActEFD"] else "Unknown"
+    else:
+        label = "Truck Loading"
+    booking_code = row["BookingShipStatus"] if row and row["Bookings"] == 1 else None
+    booking_label = {2: "Pre Loading Finished", 3: "Truck Loading",
+                     4: "Shipped"}.get(booking_code, "Unknown")
+    return {"load_status": label,
+            "container_status_code": status,
+            "booking_status_code": booking_code,
+            "booking_status": booking_label,
+            "container_id": row["InnerContainerId"] if row else None,
+            "container_number": row["DispContainerId"] if row else None,
+            "booking_id": row["InnerBookingId"] if row and row["Bookings"] == 1 else None,
+            "loaded_at": row["ActShipTime"] if row else None,
+            "departed_on": row["ActEFD"] if row else None,
+            "shipping_checked_at": frappe.utils.now_datetime()}
+
+
+def _shipping_rows(cursor, ids):
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    query = f"""
+        SELECT cp.InnerPackNum, MAX(cp.InnerContainerId) AS InnerContainerId,
+               MAX(cp.ActShipTime) AS ActShipTime,
+               COUNT(DISTINCT cp.InnerContainerId) AS Links,
+               MAX(c.DispContainerId) AS DispContainerId,
+               MAX(c.ContainerShipStatus) AS ContainerShipStatus,
+               MAX(c.IsDel) AS ContainerIsDel,
+               MAX(c.ActEFD) AS ActEFD,
+               COUNT(DISTINCT bc.InnerBookingId) AS Bookings,
+               MAX(bc.InnerBookingId) AS InnerBookingId,
+               MAX(b.BookingShipStatus) AS BookingShipStatus
+        FROM dbo.T_CONTAINER_PACK cp
+        LEFT JOIN dbo.T_CONTAINER c ON c.InnerContainerId = cp.InnerContainerId
+        LEFT JOIN dbo.T_BOOKING_CONTAINER bc ON bc.InnerContainerId = cp.InnerContainerId
+            AND bc.IsDel = 0 AND bc.IsVirtual = 0
+        LEFT JOIN dbo.T_BOOKING b ON b.InnerBookingId = bc.InnerBookingId AND b.IsDel = 0
+        WHERE cp.InnerPackNum IN ({placeholders}) AND cp.IsDel = 0
+        GROUP BY cp.InnerPackNum
+    """
+    return {str(row["InnerPackNum"]): row for row in _rows(cursor, query, tuple(ids))}
+
+
+def _refresh_shipping(cursor, company, ids):
+    shipping = _shipping_rows(cursor, ids)
+    for pack in ids:
+        for row in frappe.get_all(DOCTYPE, filters={"company": company,
+                   "inner_pack_num": pack}, fields=["name", "is_deleted"]):
+            values = _shipping(shipping.get(pack), deleted=bool(row.is_deleted))
+            frappe.db.set_value(DOCTYPE, row.name, values, update_modified=False)
+
 
 def _batch(cursor, company, pack_ids, deletions):
     totals = {"source_cartons": 0, "archive_rows": 0, "archive_quantity": 0}
@@ -175,8 +250,10 @@ def _batch(cursor, company, pack_ids, deletions):
     """, tuple(ids))}
     live_groups = _grouped(cursor, list(live))
     live_totals = _totals(cursor, list(live))
+    shipping = _shipping_rows(cursor, ids)
     for pack, record in live.items():
-        rows, quantity = _save(company, record, live_groups.get(pack, []), live_totals.get(pack, 0))
+        rows, quantity = _save(company, record, live_groups.get(pack, []),
+                               live_totals.get(pack, 0), shipping=_shipping(shipping.get(pack)))
         totals["source_cartons"] += 1
         totals["archive_rows"] += rows
         totals["archive_quantity"] += quantity
@@ -202,15 +279,18 @@ def _batch(cursor, company, pack_ids, deletions):
         if not total and existing:
             for name in existing:
                 frappe.db.set_value(DOCTYPE, name,
-                    {"is_deleted": 1, "deleted_at": record["OperateTime"],
-                     "source_delete_id": str(record["ID"]), "synced_at": frappe.utils.now_datetime()},
+                    {**_shipping(shipping.get(pack), deleted=True), "is_deleted": 1,
+                     "deleted_at": record["OperateTime"],
+                     "source_delete_id": str(record["ID"]),
+                     "synced_at": frappe.utils.now_datetime()},
                     update_modified=False)
             totals["archive_rows"] += len(existing)
             totals["archive_quantity"] += sum(frappe.db.get_value(DOCTYPE, name, "quantity") or 0
                                                for name in existing)
         else:
             rows, quantity = _save(company, record, groups, total, deleted=True,
-                                   delete_id=record["ID"], deleted_at=record["OperateTime"])
+                                   delete_id=record["ID"], deleted_at=record["OperateTime"],
+                                   shipping=_shipping(shipping.get(pack), deleted=True))
             totals["archive_rows"] += rows
             totals["archive_quantity"] += quantity
     return totals
@@ -233,6 +313,8 @@ def _company_day(company, start):
         end = start + timedelta(days=1)
         ids = _ids(cursor, "dbo.T_PACK", "CreateTime", start, end)
         ids |= _ids(cursor, "dbo.T_PACK_DETAIL", "CreateTime", start, end)
+        shipping_ids = _ids(cursor, "dbo.T_CONTAINER_PACK", "ActShipTime", start, end)
+        shipping_ids |= _container_change_ids(cursor, start, end)
         deletions = _deleted(cursor, start, end)
         stats = {"source_cartons": 0, "source_deletions": len(deletions),
                  "archive_rows": 0, "archive_quantity": 0}
@@ -252,6 +334,9 @@ def _company_day(company, start):
             batch = _batch(cursor, company, [], deleted_rows[offset:offset + BATCH])
             for key, value in batch.items():
                 stats[key] += value
+        remaining = sorted(shipping_ids - ids - set(deleted_by_pack))
+        for offset in range(0, len(remaining), BATCH):
+            _refresh_shipping(cursor, company, remaining[offset:offset + BATCH])
         return stats
     finally:
         connection.close()

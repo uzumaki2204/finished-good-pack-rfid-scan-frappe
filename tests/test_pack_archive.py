@@ -76,7 +76,8 @@ class ArchiveTests(unittest.TestCase):
                       deleted=True, delete_id=9, deleted_at=datetime(2026, 12, 15))
         row = next(iter(self.saved.values()))
         self.assertEqual((row['market_code'], row['product_code'], row['quantity'],
-                          row['detail_available'], row['is_deleted']), ('25', '217H001B', 12, 0, 1))
+                          row['detail_available'], row['is_deleted'], row['load_status']),
+                         ('25', '217H001B', 12, 0, 1, 'Unknown'))
         for sample in ('', '01'):
             with self.assertRaises(ValueError):
                 archive._save("COMP", self.record(sample=sample), [], 0)
@@ -184,6 +185,64 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(run.status, 'Failed')
         self.assertNotIn('secret', run.error_message)
         self.db.rollback.assert_called_once()
+
+    def test_shipping_status_matches_container_evidence(self):
+        base = dict(InnerPackNum='1498114', InnerContainerId='C1',
+                    DispContainerId='BOX-1', ActShipTime=datetime(2026, 12, 15, 8),
+                    ContainerShipStatus=4, ContainerIsDel=0,
+                    ActEFD=date(2026, 12, 15), Links=1, Bookings=1,
+                    InnerBookingId='B1', BookingShipStatus=4)
+        self.assertEqual((archive._shipping(None)['load_status'], archive._shipping(None)['booking_status']),
+                         ('Not Loaded', 'Unknown'))
+        shipped = archive._shipping(base)
+        self.assertEqual((shipped['load_status'], shipped['booking_id'], shipped['booking_status'],
+                          shipped['departed_on']),
+                         ('Shipped', 'B1', 'Shipped', date(2026, 12, 15)))
+        loading = archive._shipping({**base, 'ContainerShipStatus': 3, 'ActEFD': None,
+                                    'BookingShipStatus': 3})
+        self.assertEqual((loading['load_status'], loading['booking_status_code'],
+                          loading['booking_status']), ('Truck Loading', 3, 'Truck Loading'))
+        self.assertEqual(archive._shipping({**base, 'Bookings': 0})['booking_status'],
+                         'Unknown')
+        for changed in ({'Links': 2}, {'Bookings': 2}, {'ContainerIsDel': 1},
+                        {'ContainerShipStatus': 4, 'ActEFD': None},
+                        {'ContainerShipStatus': 2}, {'ActShipTime': None}):
+            self.assertEqual(archive._shipping({**base, **changed})['load_status'], 'Unknown')
+
+    def test_shipping_only_refresh_keeps_archive_detail(self):
+        record = self.record()
+        detail = [dict(SKUCode='SKU', ColorCode='37', Color='BROWN',
+                       SizeCode='006', Size='XL', Quantity=12)]
+        archive._save('COMP', record, detail, 12)
+        row = next(iter(self.saved.values()))
+        self.get_all.side_effect = lambda doctype, filters=None, fields=None, **kwargs: [
+            types.SimpleNamespace(name=key, is_deleted=value['is_deleted'])
+            for key, value in self.saved.items() if all(value.get(k) == v for k, v in filters.items())]
+        with patch.object(archive, '_shipping_rows', return_value={record['InnerPackNum']:
+             dict(InnerPackNum=record['InnerPackNum'], InnerContainerId='C1',
+                  DispContainerId='BOX', ActShipTime=datetime(2026, 12, 15, 8),
+                  ContainerShipStatus=4, ContainerIsDel=0, ActEFD=date(2026, 12, 15),
+                  Links=1, Bookings=0, InnerBookingId=None, BookingShipStatus=None)}):
+            archive._refresh_shipping(object(), 'COMP', [record['InnerPackNum']])
+        self.assertEqual((row['load_status'], row['quantity'], row['color_code']),
+                         ('Shipped', 12, '37'))
+
+    def test_container_change_refreshes_older_archived_carton(self):
+        connection = MagicMock()
+        objects = [{'allowed': 1} for _ in archive.SOURCE_OBJECTS]
+        with patch.object(archive.sql_source, 'enabled_account', return_value=('account', 'password')), \
+             patch.object(archive.sql_source, '_connect', return_value=connection), \
+             patch.object(archive, '_rows', return_value=objects), \
+             patch.object(archive, '_ids', side_effect=[set(), set(), set()]), \
+             patch.object(archive, '_container_change_ids', return_value={'OLD'}), \
+             patch.object(archive, '_deleted', return_value=[]), \
+             patch.object(archive, '_batch') as batch, \
+             patch.object(archive, '_refresh_shipping') as refresh:
+            result = archive._company_day('COMP', date(2026, 12, 15))
+        self.assertEqual(result['source_cartons'], 0)
+        batch.assert_not_called()
+        refresh.assert_called_once_with(connection.cursor.return_value, 'COMP', ['OLD'])
+        connection.close.assert_called_once()
 
     def test_daily_queues_missing_days_without_overlapping_active_run(self):
         account = types.SimpleNamespace(name='ACCOUNT', company='COMP',
