@@ -2,6 +2,7 @@
 
 from datetime import date, datetime, timedelta
 from hashlib import sha256
+from traceback import extract_tb
 from zoneinfo import ZoneInfo
 
 import frappe
@@ -124,6 +125,17 @@ def _header(record):
         "market_code": sample[:2], "product_code": sample[2:],
         "carton_quantity": int(quantity), "packed_at": record["CreateTime"],
     }
+
+
+def _safe_integrity_reason(error):
+    text = str(error).lower()
+    if "duplicate" in text:
+        return "Duplicate key; check archive record or naming series"
+    if "foreign key" in text:
+        return "Foreign key; check Company and linked records"
+    if "cannot be null" in text:
+        return "Required column is empty"
+    return "Database constraint failed"
 
 
 def _save(company, record, groups, raw_total, deleted=False, delete_id=None, deleted_at=None,
@@ -404,6 +416,7 @@ def run_sync(run_id):
         run.save(ignore_permissions=True)
         frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persist lock failure before worker exits.
         return
+    day = None
     try:
         run.status, run.started_at = "Running", frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
@@ -430,7 +443,12 @@ def run_sync(run_id):
         frappe.db.rollback()
         run = frappe.get_doc(RUN_DOCTYPE, run_id)
         run.status, run.finished_at = "Failed", frappe.utils.now_datetime()
-        run.error_message = "Sync failed (" + type(error).__name__ + "); contact administrator"
+        failed_day = str(day) if day else "before first day"
+        reason = _safe_integrity_reason(error) if type(error).__name__ == "IntegrityError" else "contact administrator"
+        frame = next((frame for frame in reversed(extract_tb(error.__traceback__))
+                      if frame.filename.endswith("pack_archive.py")), None)
+        location = f" at {frame.name}:{frame.lineno}" if frame else ""
+        run.error_message = f"Sync failed on {failed_day} ({type(error).__name__}){location}: {reason}"
         run.save(ignore_permissions=True)
         frappe.db.commit()  # nosemgrep: frappe-manual-commit -- retain failure after day rollback.
     finally:

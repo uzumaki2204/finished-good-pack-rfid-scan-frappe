@@ -184,7 +184,15 @@ class ArchiveTests(unittest.TestCase):
             archive.run_sync(run.name)
         self.assertEqual(run.status, 'Failed')
         self.assertNotIn('secret', run.error_message)
+        self.assertIn('2026-12-15', run.error_message)
         self.db.rollback.assert_called_once()
+
+    def test_integrity_reason_does_not_expose_values(self):
+        error = RuntimeError("Duplicate entry 'password=secret' for key 'archive_key'")
+        self.assertEqual(archive._safe_integrity_reason(error),
+                         'Duplicate key; check archive record or naming series')
+        self.assertEqual(archive._safe_integrity_reason(RuntimeError('other constraint')),
+                         'Database constraint failed')
 
     def test_shipping_status_matches_container_evidence(self):
         base = dict(InnerPackNum='1498114', InnerContainerId='C1',
