@@ -313,12 +313,12 @@ def run_sync(run_id):
         run.status, run.error_message = "Failed", "Another pack sync is running for this company"
         run.finished_at = frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit -- persist lock failure before worker exits.
         return
     try:
         run.status, run.started_at = "Running", frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit -- expose Running while worker reads source.
         start, end = _range(run.from_date, run.to_date)
         for offset in range((end - start).days + 1):
             day = start + timedelta(days=offset)
@@ -333,17 +333,17 @@ def run_sync(run_id):
                         "archive_synced_through", day, update_modified=False)
             frappe.db.set_value(RUN_DOCTYPE, run.name, updates, update_modified=False)
             run.update(updates)
-            frappe.db.commit()
+            frappe.db.commit()  # nosemgrep: frappe-manual-commit -- commit day and checkpoint together for resume.
         run.status, run.finished_at = "Completed", frappe.utils.now_datetime()
         run.save(ignore_permissions=True)
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit -- expose completion before releasing lock.
     except Exception as error:
         frappe.db.rollback()
         run = frappe.get_doc(RUN_DOCTYPE, run_id)
         run.status, run.finished_at = "Failed", frappe.utils.now_datetime()
         run.error_message = "Sync failed (" + type(error).__name__ + "); contact administrator"
         run.save(ignore_permissions=True)
-        frappe.db.commit()
+        frappe.db.commit()  # nosemgrep: frappe-manual-commit -- retain failure after day rollback.
     finally:
         frappe.db.sql("SELECT RELEASE_LOCK(%s)", (lock,))
 
@@ -369,4 +369,4 @@ def backfill(start, end):
     for company in frappe.get_all("RFID SQL Account", filters={"enabled": 1}, pluck="company"):
         for offset in range((end - start).days + 1):
             _company_day(company, start + timedelta(days=offset))
-            frappe.db.commit()
+            frappe.db.commit()  # nosemgrep: frappe-manual-commit -- preserve each completed CLI day.
