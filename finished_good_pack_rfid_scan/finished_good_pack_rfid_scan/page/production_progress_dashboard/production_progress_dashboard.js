@@ -42,29 +42,21 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         const $summary = page.main.find('.progress-summary');
         const $table = page.main.find('.progress-table');
         const $pager = page.main.find('.progress-pager');
-        $summary.text(__('Giai đoạn đóng thùng từ {0} đến {1}. Dữ liệu RFID phủ đến {2}. Tổng nhóm: {3}', [
-            result.fromDate, result.toDate, result.scanCoverageThrough || __('chưa có dữ liệu quét'), result.total
+        $summary.text(__('Thùng đóng từ {0} đến {1} · {2} nhóm · Pre-loading: số actual loaded theo lượt scan barcode lên container · RFID: phiên quét đã hoàn tất trên Frappe · Đã xuất: trạng thái Shipped của SQL Server.', [
+            result.fromDate, result.toDate, result.total
         ]));
         if (!result.items.length) {
             $table.html(`<div class="text-muted py-4 text-center">${__('Không có dữ liệu trong khoảng ngày này.')}</div>`);
         } else {
-            const numericKeys = new Set([
-                'packedQty', 'warehouseQty', 'preloadingQty', 'rfidQty', 'shippedQty',
-                'packedToPreloadingGap', 'preloadingToRfidGap', 'rfidToShippedGap', 'totalUnshippedGap'
-            ]);
+            const numericKeys = new Set(['packedQty', 'preloadingQty', 'rfidQty', 'shippedQty']);
             const columns = [
                 ['company', __('Công ty')],
                 ['productCode', __('Mã hàng')],
                 ['marketCode', __('Thị trường')],
                 ['packedQty', __('Đã đóng thùng')],
-                ['warehouseQty', __('Tồn kho chưa Pre-loading')],
-                ['preloadingQty', __('Pre-loading')],
+                ['preloadingQty', __('Pre-loading (scan barcode)')],
                 ['rfidQty', __('Đã quét RFID')],
-                ['shippedQty', __('Đã xuất (Shipped)')],
-                ['packedToPreloadingGap', __('Đóng thùng - Pre-loading')],
-                ['preloadingToRfidGap', __('Pre-loading - RFID')],
-                ['rfidToShippedGap', __('RFID - Đã xuất')],
-                ['totalUnshippedGap', __('Tổng chưa xuất')]
+                ['shippedQty', __('Đã xuất (Shipped)')]
             ];
             const head = columns.map(([key, label]) => (
                 `<th class="${numericKeys.has(key) ? 'text-right' : ''}">${frappe.utils.escape_html(label)}</th>`

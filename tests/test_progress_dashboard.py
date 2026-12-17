@@ -32,13 +32,19 @@ class TestProgressDashboard(unittest.TestCase):
         self.assertIn("production_progress.progress", script)
         self.assertIn("type: 'GET'", script)
         self.assertIn("Đã đóng thùng", script)
+        self.assertIn("Pre-loading (scan barcode)", script)
+        self.assertIn("Đã quét RFID", script)
         self.assertIn("Đã xuất", script)
+        self.assertNotIn("['warehouseQty'", script)
+        self.assertNotIn("['packedToPreloadingGap'", script)
+        patches = (ROOT / "finished_good_pack_rfid_scan/patches.txt").read_text(encoding="utf-8")
+        self.assertIn("v0_1_80_refresh_progress_preloading", patches)
         self.assertIn(("Page", "production-progress-dashboard"),
                       {(item.get("link_type"), item.get("link_to")) for item in sidebar["items"]})
         self.assertIn(("Page", "production-progress-dashboard"),
                       {(item.get("link_type"), item.get("link_to")) for item in workspace["links"]})
 
-    def test_progress_returns_stage_quantities_without_warehouse_column(self):
+    def test_progress_returns_four_stage_quantities(self):
         row = types.SimpleNamespace(
             company="COMP-1", product_code="217H060C", market_code="01",
             packed_qty=120, preload_qty=80, rfid_qty=60, shipped_qty=40,
@@ -56,12 +62,12 @@ class TestProgressDashboard(unittest.TestCase):
             result = production_progress.progress(from_date="2026-12-01", to_date="2026-12-16", company="COMP-1")
 
         self.assertEqual(result["total"], 1)
-        self.assertEqual(result["items"][0]["warehouseQty"], 40)
+        self.assertEqual(
+            [result["items"][0][key] for key in ("packedQty", "preloadingQty", "rfidQty", "shippedQty")],
+            [120, 80, 60, 40],
+        )
         self.assertEqual(result["items"][0]["packedToPreloadingGap"], 40)
-        self.assertEqual(result["items"][0]["preloadingToRfidGap"], 20)
-        self.assertEqual(result["items"][0]["rfidToShippedGap"], 20)
-        self.assertEqual(result["items"][0]["totalUnshippedGap"], 80)
-        self.assertNotIn("r.warehouse_qty", sql.call_args_list[0].args[0])
+        self.assertEqual(result["items"][0]["warehouseQty"], 40)
 
     def test_refresh_rollup_sums_quantity_and_maps_carton_rfid(self):
         inserted = []
@@ -97,7 +103,9 @@ class TestProgressDashboard(unittest.TestCase):
         archive_sql = sql.call_args_list[0].args[0]
         self.assertIn("SUM(quantity)", archive_sql)
         self.assertNotIn("SUM(carton_quantity)", archive_sql)
-        self.assertIn("Truck Loading", archive_sql)
+        self.assertIn("WHEN loaded_at IS NOT NULL THEN quantity", archive_sql)
+        self.assertNotIn("load_status IN", archive_sql)
+        self.assertNotIn("preloaded_at IS NOT NULL", archive_sql)
         self.assertEqual(len(inserted), 2)
         self.assertEqual(inserted[0]["packed_qty"], 24)
         self.assertEqual(inserted[0]["preload_qty"], 18)

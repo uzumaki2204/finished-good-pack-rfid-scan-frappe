@@ -160,9 +160,7 @@ def refresh_rollup(company, day, refreshed_at=None):
     archive_rows = frappe.db.sql("""
         SELECT product_code, market_code,
                SUM(quantity) AS packed_qty,
-               SUM(CASE WHEN load_status IN ('Pre-loading', 'Truck Loading', 'Shipped')
-                             OR preloaded_at IS NOT NULL OR loaded_at IS NOT NULL
-                        THEN quantity ELSE 0 END) AS preload_qty,
+               SUM(CASE WHEN loaded_at IS NOT NULL THEN quantity ELSE 0 END) AS preload_qty,
                SUM(CASE WHEN load_status = 'Shipped' THEN quantity ELSE 0 END) AS shipped_qty
         FROM `tabFinished Good Pack Archive`
         WHERE company = %(company)s AND is_deleted = 0
