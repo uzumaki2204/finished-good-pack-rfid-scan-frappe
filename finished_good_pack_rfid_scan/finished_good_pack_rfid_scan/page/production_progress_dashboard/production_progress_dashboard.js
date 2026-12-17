@@ -7,27 +7,41 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
     injectStyles();
 
     const state = { page: 1, expandedCompanies: new Set(), expandedProducts: new Set(), detailCache: {} };
-    const fields = [
-        { fieldname: 'from_date', label: __('Từ ngày'), fieldtype: 'Date', default: frappe.datetime.month_start() },
-        { fieldname: 'to_date', label: __('Đến ngày'), fieldtype: 'Date', default: frappe.datetime.get_today() },
+    const filters = {};
+    [
         { fieldname: 'company', label: __('Công ty'), fieldtype: 'Link', options: 'Company' },
         { fieldname: 'product_code', label: __('Mã hàng'), fieldtype: 'Data' },
         { fieldname: 'market_code', label: __('Thị trường'), fieldtype: 'Data' }
-    ];
-    const filters = {};
-    fields.forEach((field) => {
+    ].forEach((field) => {
         filters[field.fieldname] = page.add_field(field);
     });
 
-    page.set_primary_action(__('Xem báo cáo'), () => load(1), 'refresh');
-    page.add_inner_button(__('Làm mới'), () => load(state.page), 'refresh');
-    page.main.html(
-        '<div class="fg-progress-root">' +
-            '<div class="fg-process-card"></div>' +
-            '<div class="fg-company-card"></div>' +
-            '<div class="fg-progress-pager mt-3"></div>' +
-        '</div>'
-    );
+    page.set_primary_action(__('Xem báo cáo'), () => page.main.find('.fg-date-filters')[0].requestSubmit());
+    page.main.html(`
+        <div class="fg-progress-root">
+            <form class="fg-date-filters" aria-label="${frappe.utils.escape_html(__('Lọc theo ngày đóng thùng'))}">
+                <label>${__('Từ ngày')} <input class="fg-from-date form-control" type="date" required></label>
+                <label>${__('Đến ngày')} <input class="fg-to-date form-control" type="date" required></label>
+                <button class="btn btn-primary" type="submit">${__('Áp dụng')}</button>
+            </form>
+            <div class="fg-process-card"></div>
+            <div class="fg-company-card"></div>
+            <div class="fg-progress-pager mt-3"></div>
+        </div>
+    `);
+    page.main.find('.fg-from-date').val(frappe.datetime.month_start());
+    page.main.find('.fg-to-date').val(frappe.datetime.get_today());
+    page.main.find('.fg-date-filters').on('submit', function (event) {
+        event.preventDefault();
+        const start = page.main.find('.fg-from-date').val();
+        const end = page.main.find('.fg-to-date').val();
+        const days = Math.round((Date.parse(end) - Date.parse(start)) / 86400000);
+        if (!Number.isFinite(days) || days < 0 || days > 365) {
+            frappe.msgprint(__('Chọn khoảng ngày hợp lệ, tối đa 366 ngày.'));
+            return;
+        }
+        load(1);
+    });
 
     const STATIONS = [
         { key: 'packedQty', title: __('Đã đóng thùng'), shortTitle: __('Đóng thùng'), sub: '' },
@@ -37,11 +51,14 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
     ];
 
     function filterArgs(pageNumber) {
-        const args = { page: pageNumber };
-        fields.forEach(({ fieldname }) => {
-            args[fieldname] = filters[fieldname].get_value() || undefined;
-        });
-        return args;
+        return {
+            page: pageNumber,
+            from_date: page.main.find('.fg-from-date').val(),
+            to_date: page.main.find('.fg-to-date').val(),
+            company: filters.company.get_value() || undefined,
+            product_code: filters.product_code.get_value() || undefined,
+            market_code: filters.market_code.get_value() || undefined
+        };
     }
 
     function load(pageNumber) {
@@ -322,6 +339,10 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         style.id = 'fg-progress-dashboard-style';
         style.textContent = `
             .fg-progress-root { display: flex; flex-direction: column; gap: 16px; }
+            .fg-date-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+            .fg-date-filters label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
+            .fg-date-filters input { min-width: 165px; }
+            .fg-date-filters button { align-self: end; }
             .fg-process-card, .fg-company-card {
                 background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e2e8f0);
                 border-radius: 10px; padding: 18px 20px;
