@@ -30,30 +30,28 @@ class TestProgressDashboard(unittest.TestCase):
 
         self.assertEqual(config["page_name"], "production-progress-dashboard")
         self.assertIn("production_progress.progress", script)
+        self.assertIn("production_progress.product_details", script)
         self.assertIn("type: 'GET'", script)
         self.assertIn("Đã đóng thùng", script)
-        self.assertIn("Pre-loading (scan barcode)", script)
+        self.assertIn("Pre-loading", script)
         self.assertIn("Đã quét RFID", script)
         self.assertIn("Đã xuất", script)
-        self.assertNotIn("['warehouseQty'", script)
-        self.assertNotIn("['packedToPreloadingGap'", script)
-        patches = (ROOT / "finished_good_pack_rfid_scan/patches.txt").read_text(encoding="utf-8")
-        self.assertIn("v0_1_80_refresh_progress_preloading", patches)
+        self.assertIn("Chi tiết theo công ty", script)
         self.assertIn(("Page", "production-progress-dashboard"),
                       {(item.get("link_type"), item.get("link_to")) for item in sidebar["items"]})
         self.assertIn(("Page", "production-progress-dashboard"),
                       {(item.get("link_type"), item.get("link_to")) for item in workspace["links"]})
+        patches = (ROOT / "finished_good_pack_rfid_scan/patches.txt").read_text(encoding="utf-8")
+        self.assertIn("v0_1_81_progress_carton_counts", patches)
 
-    def test_progress_returns_four_stage_quantities(self):
+    def test_progress_groups_by_company_name_and_product(self):
         row = types.SimpleNamespace(
-            company="COMP-1", product_code="217H060C", market_code="01",
-            packed_qty=120, preload_qty=80, rfid_qty=60, shipped_qty=40,
-            incomplete_rfid_qty=20, unmapped_scan_qty=0,
+            company="COMP-1", company_name="Công ty A", product_code="217H060C",
+            packed_qty=12, preload_qty=8, rfid_qty=6, shipped_qty=4,
             scan_coverage_through=datetime(2026, 12, 16, 10, 0, 0),
-            packed_to_preload_gap=40, preload_to_rfid_gap=20,
-            rfid_to_shipped_gap=20, total_unshipped_gap=80,
         )
-        sql = MagicMock(side_effect=[[row], [(1,)]])
+        summary = types.SimpleNamespace(total=1, packed_qty=12, preload_qty=8, rfid_qty=6, shipped_qty=4)
+        sql = MagicMock(side_effect=[[row], [summary]])
         db = types.SimpleNamespace(sql=sql)
         with patch.object(production_progress.frappe, "session", types.SimpleNamespace(user="mgr"), create=True), \
              patch.object(production_progress.frappe, "get_roles", return_value=["RFID Report Manager"], create=True), \
@@ -62,20 +60,44 @@ class TestProgressDashboard(unittest.TestCase):
             result = production_progress.progress(from_date="2026-12-01", to_date="2026-12-16", company="COMP-1")
 
         self.assertEqual(result["total"], 1)
+        self.assertEqual(result["unit"], "carton")
+        self.assertEqual(result["items"][0]["companyName"], "Công ty A")
         self.assertEqual(
             [result["items"][0][key] for key in ("packedQty", "preloadingQty", "rfidQty", "shippedQty")],
-            [120, 80, 60, 40],
+            [12, 8, 6, 4],
         )
-        self.assertEqual(result["items"][0]["packedToPreloadingGap"], 40)
-        self.assertEqual(result["items"][0]["warehouseQty"], 40)
+        self.assertEqual(result["summary"]["packedQty"], 12)
+        self.assertIn("ORDER BY company_name ASC, r.product_code ASC", sql.call_args_list[0].args[0])
 
-    def test_refresh_rollup_sums_quantity_and_maps_carton_rfid(self):
+    def test_product_details_returns_market_color_size_carton_counts(self):
+        detail_row = types.SimpleNamespace(
+            market_code="01", color_code="37", color_name="BROWN",
+            size_code="006", size_name="XL",
+            packed_qty=5, preload_qty=4, rfid_qty=2, shipped_qty=1,
+        )
+        sql = MagicMock(return_value=[detail_row])
+        db = types.SimpleNamespace(sql=sql)
+        with patch.object(production_progress.frappe, "session", types.SimpleNamespace(user="mgr"), create=True), \
+             patch.object(production_progress.frappe, "get_roles", return_value=["RFID Report Manager"], create=True), \
+             patch.object(production_progress.frappe, "has_permission", return_value=True, create=True), \
+             patch.object(production_progress.frappe, "db", db, create=True):
+            result = production_progress.product_details(
+                company="COMP-1", product_code="217H060C", from_date="2026-12-01", to_date="2026-12-16"
+            )
+
+        self.assertEqual(len(result["items"]), 1)
+        self.assertEqual(result["items"][0]["colorName"], "BROWN")
+        self.assertEqual(result["items"][0]["sizeName"], "XL")
+        self.assertEqual(result["items"][0]["packedQty"], 5)
+        self.assertIn("COUNT(DISTINCT a.inner_pack_num)", sql.call_args_list[0].args[0])
+
+    def test_refresh_rollup_counts_distinct_cartons_and_maps_rfid(self):
         inserted = []
         archive_row = types.SimpleNamespace(
             product_code="217H060C", market_code="01",
-            packed_qty=24, preload_qty=18, shipped_qty=12,
+            packed_qty=3, preload_qty=2, shipped_qty=1,
         )
-        scan_row = types.SimpleNamespace(product_code="217H060C", market_code="01", rfid_qty=15)
+        scan_row = types.SimpleNamespace(product_code="217H060C", market_code="01", rfid_qty=2)
         sql = MagicMock(side_effect=[[archive_row], [scan_row]])
         db = types.SimpleNamespace(
             table_exists=lambda _dt: True,
@@ -101,17 +123,15 @@ class TestProgressDashboard(unittest.TestCase):
             self.assertEqual(inserted[1]["rfid_qty"], 0)
 
         archive_sql = sql.call_args_list[0].args[0]
-        self.assertIn("SUM(quantity)", archive_sql)
-        self.assertNotIn("SUM(carton_quantity)", archive_sql)
-        self.assertIn("WHEN loaded_at IS NOT NULL THEN quantity", archive_sql)
-        self.assertNotIn("load_status IN", archive_sql)
-        self.assertNotIn("preloaded_at IS NOT NULL", archive_sql)
+        self.assertIn("COUNT(DISTINCT inner_pack_num)", archive_sql)
+        self.assertIn("WHEN loaded_at IS NOT NULL THEN inner_pack_num", archive_sql)
+        self.assertNotIn("SUM(quantity)", archive_sql)
         self.assertEqual(len(inserted), 2)
-        self.assertEqual(inserted[0]["packed_qty"], 24)
-        self.assertEqual(inserted[0]["preload_qty"], 18)
-        self.assertEqual(inserted[0]["rfid_qty"], 15)
-        self.assertEqual(inserted[0]["shipped_qty"], 12)
-        self.assertEqual(inserted[0]["incomplete_rfid_qty"], 3)
+        self.assertEqual(inserted[0]["packed_qty"], 3)
+        self.assertEqual(inserted[0]["preload_qty"], 2)
+        self.assertEqual(inserted[0]["rfid_qty"], 2)
+        self.assertEqual(inserted[0]["shipped_qty"], 1)
+        self.assertEqual(inserted[0]["incomplete_rfid_qty"], 0)
 
 
 if __name__ == "__main__":

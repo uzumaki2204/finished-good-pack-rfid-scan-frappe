@@ -157,6 +157,7 @@ def ensure_indexes():
         ("RFID Scan Detail", ["company", "order_no", "do_no", "disp_pack_num"], "fg_rfid_detail_order_carton"),
         ("Finished Good Pack Archive", ["company", "inner_pack_num"], "fg_pack_archive_carton"),
         ("Finished Good Pack Archive", ["company", "is_deleted", "packed_at"], "fg_pack_archive_company_packed"),
+        ("Finished Good Pack Archive", ["company", "product_code", "is_deleted", "packed_at"], "fg_pack_archive_company_product_packed"),
         ("Finished Good Pack Archive", ["company", "order_no", "do_no", "disp_pack_num"], "fg_pack_archive_order_carton"),
         ("Finished Good Progress Daily", ["report_date", "company", "product_code", "market_code"], "fg_progress_date_company_product"),
         ("Finished Good Progress Daily", ["company", "report_date", "product_code", "market_code"], "fg_progress_company_date_product"),
