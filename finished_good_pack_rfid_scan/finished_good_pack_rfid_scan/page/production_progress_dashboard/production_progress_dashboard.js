@@ -355,12 +355,14 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         style.id = 'fg-progress-dashboard-style';
         style.textContent = `
             .fg-progress-root { display: flex; flex-direction: column; gap: 16px; }
-            .fg-date-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
-            .fg-date-filters label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
-            .fg-date-filters .frappe-control { min-width: 165px; }
-            .fg-date-filters .frappe-control .form-group { margin-bottom: 0; }
+            .fg-date-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+            .fg-date-from, .fg-date-to { flex: 0 1 215px; min-width: 165px; }
+            .fg-date-filters .frappe-control { width: 100%; }
+            .fg-date-filters .frappe-control .form-group { margin: 0; }
+            .fg-date-filters .frappe-control .clearfix { min-height: 20px; }
+            .fg-date-filters label { display: flex; flex: 0 1 110px; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
             .fg-date-filters select { min-width: 110px; }
-            .fg-date-filters button { align-self: end; }
+            .fg-date-filters button { align-self: flex-end; }
             .fg-process-card, .fg-company-card {
                 background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e2e8f0);
                 border-radius: 10px; padding: 18px 20px;
