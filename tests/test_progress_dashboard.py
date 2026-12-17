@@ -33,6 +33,7 @@ class TestProgressDashboard(unittest.TestCase):
         self.assertIn("production_progress.product_details", script)
         self.assertIn("type: 'GET'", script)
         self.assertIn("frappe.ui.form.make_control({", script)
+        self.assertIn(".fg-date-filters > label {", script)
         self.assertIn("const datesReady = Promise.all([", script)
         self.assertIn("datesReady.then(() => load(1))", script)
         self.assertIn("df: { fieldtype: 'Date', fieldname, label, reqd: 1 }", script)

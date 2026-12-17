@@ -360,7 +360,7 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             .fg-date-filters .frappe-control { width: 100%; }
             .fg-date-filters .frappe-control .form-group { margin: 0; }
             .fg-date-filters .frappe-control .clearfix { min-height: 20px; }
-            .fg-date-filters label { display: flex; flex: 0 1 110px; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
+            .fg-date-filters > label { display: flex; flex: 0 1 110px; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
             .fg-date-filters select { min-width: 110px; }
             .fg-date-filters button { align-self: flex-end; }
             .fg-process-card, .fg-company-card {
