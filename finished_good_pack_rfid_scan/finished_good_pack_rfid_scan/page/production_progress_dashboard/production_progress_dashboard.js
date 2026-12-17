@@ -22,6 +22,12 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             <form class="fg-date-filters" aria-label="${frappe.utils.escape_html(__('Lọc theo ngày đóng thùng'))}">
                 <label>${__('Từ ngày')} <input class="fg-from-date form-control" type="date" required></label>
                 <label>${__('Đến ngày')} <input class="fg-to-date form-control" type="date" required></label>
+                <label>${__('Đơn vị')}
+                    <select class="fg-unit form-control" aria-label="${frappe.utils.escape_html(__('Đơn vị'))}">
+                        <option value="carton">${__('Thùng')}</option>
+                        <option value="piece">${__('Cái')}</option>
+                    </select>
+                </label>
                 <button class="btn btn-primary" type="submit">${__('Áp dụng')}</button>
             </form>
             <div class="fg-process-card"></div>
@@ -31,6 +37,7 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
     `);
     page.main.find('.fg-from-date').val(frappe.datetime.month_start());
     page.main.find('.fg-to-date').val(frappe.datetime.get_today());
+    page.main.find('.fg-unit').on('change', () => page.main.find('.fg-date-filters')[0].requestSubmit());
     page.main.find('.fg-date-filters').on('submit', function (event) {
         event.preventDefault();
         const start = page.main.find('.fg-from-date').val();
@@ -55,6 +62,7 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             page: pageNumber,
             from_date: page.main.find('.fg-from-date').val(),
             to_date: page.main.find('.fg-to-date').val(),
+            unit: page.main.find('.fg-unit').val(),
             company: filters.company.get_value() || undefined,
             product_code: filters.product_code.get_value() || undefined,
             market_code: filters.market_code.get_value() || undefined
@@ -132,12 +140,7 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
                 <div class="fg-step-val">${frappe.utils.escape_html(fmtNum(val))}</div>
             </div>${arrow}`;
         }).join('');
-        page.main.find('.fg-process-card').html(`
-            <div class="fg-process-flow">${steps}</div>
-            <div class="fg-process-note">${frappe.utils.escape_html(
-                __('Tỷ lệ tại mỗi trạm so với số lượng thùng đã đóng ({0} – {1}, đơn vị: thùng)', [result.fromDate, result.toDate])
-            )}</div>
-        `);
+        page.main.find('.fg-process-card').html(`<div class="fg-process-flow">${steps}</div>`);
     }
 
     function groupCompanies(items) {
@@ -306,7 +309,8 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
                     product_code: productCode,
                     from_date: result.fromDate,
                     to_date: result.toDate,
-                    market_code: filters.market_code.get_value() || undefined
+                    market_code: filters.market_code.get_value() || undefined,
+                    unit: result.unit
                 },
                 type: 'GET',
                 callback({ message }) {
@@ -342,6 +346,7 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             .fg-date-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
             .fg-date-filters label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
             .fg-date-filters input { min-width: 165px; }
+            .fg-date-filters select { min-width: 110px; }
             .fg-date-filters button { align-self: end; }
             .fg-process-card, .fg-company-card {
                 background: var(--card-bg, #fff); border: 1px solid var(--border-color, #e2e8f0);
@@ -358,7 +363,6 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             .fg-step-arrow { flex: 0 0 36px; display: flex; align-items: center; justify-content: center; color: #9ca3af; font-size: 18px; position: relative; top: 8px; }
             .fg-step-arrow::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1px solid #cbd5e1; z-index: 0; }
             .fg-step-arrow span { background: var(--card-bg, #fff); padding: 0 4px; position: relative; z-index: 1; }
-            .fg-process-note { text-align: center; font-size: 12px; color: var(--text-muted, #6b7280); margin-top: 10px; }
             .fg-list-title { font-size: 16px; font-weight: 600; margin-bottom: 12px; color: var(--text-color, #111827); }
             .fg-list-head, .fg-row { display: grid; grid-template-columns: minmax(220px, 1.6fr) 3fr; align-items: center; gap: 12px; }
             .fg-list-head { padding: 8px 10px; border-bottom: 1px solid var(--border-color, #e5e7eb); font-size: 12px; color: var(--text-muted, #6b7280); font-weight: 600; }

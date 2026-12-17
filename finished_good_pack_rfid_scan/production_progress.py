@@ -40,6 +40,12 @@ def _dates(from_date, to_date):
     return start, end
 
 
+def _unit(unit):
+    if not isinstance(unit, str) or unit not in ("carton", "piece"):
+        frappe.throw(_("Đơn vị không hợp lệ."), frappe.ValidationError)
+    return unit
+
+
 def _validate_filters(company=None, product_code=None, market_code=None):
     resolved_company = None
     if company:
@@ -62,16 +68,17 @@ def _validate_filters(company=None, product_code=None, market_code=None):
     return resolved_company, resolved_product, resolved_market
 
 
-def _aggregate(params, page):
+def _aggregate(params, page, unit):
     args = {**params, "limit": PAGE_SIZE, "offset": (page - 1) * PAGE_SIZE}
+    suffix = "_qty" if unit == "carton" else "_pieces"
+    fields = ",\n               ".join(
+        f"SUM(r.{stage}{suffix}) AS {stage}_qty" for stage in ("packed", "preload", "rfid", "shipped")
+    )
     rows = frappe.db.sql("""
         SELECT r.company,
                COALESCE(NULLIF(c.company_name, ''), r.company) AS company_name,
                r.product_code,
-               SUM(r.packed_qty) AS packed_qty,
-               SUM(r.preload_qty) AS preload_qty,
-               SUM(r.rfid_qty) AS rfid_qty,
-               SUM(r.shipped_qty) AS shipped_qty,
+               __STAGE_FIELDS__,
                MAX(r.scan_coverage_through) AS scan_coverage_through
         FROM `tabFinished Good Progress Daily` r
         LEFT JOIN `tabCompany` c ON c.name = r.company
@@ -83,7 +90,7 @@ def _aggregate(params, page):
         GROUP BY r.company, company_name, r.product_code
         ORDER BY company_name ASC, r.product_code ASC
         LIMIT %(limit)s OFFSET %(offset)s
-    """, args, as_dict=True)
+    """.replace("__STAGE_FIELDS__", fields), args, as_dict=True)
     summary_rows = frappe.db.sql("""
         SELECT COUNT(*) AS total,
                COALESCE(SUM(x.packed_qty), 0) AS packed_qty,
@@ -92,10 +99,7 @@ def _aggregate(params, page):
                COALESCE(SUM(x.shipped_qty), 0) AS shipped_qty
         FROM (
             SELECT r.company, r.product_code,
-                   SUM(r.packed_qty) AS packed_qty,
-                   SUM(r.preload_qty) AS preload_qty,
-                   SUM(r.rfid_qty) AS rfid_qty,
-                   SUM(r.shipped_qty) AS shipped_qty
+                   __STAGE_FIELDS__
             FROM `tabFinished Good Progress Daily` r
             WHERE r.report_date >= %(start)s
               AND r.report_date <= %(end)s
@@ -104,7 +108,7 @@ def _aggregate(params, page):
               AND (%(market_code)s IS NULL OR r.market_code = %(market_code)s)
             GROUP BY r.company, r.product_code
         ) x
-    """, params, as_dict=True)
+    """.replace("__STAGE_FIELDS__", fields), params, as_dict=True)
     summary = summary_rows[0] if summary_rows else None
     return rows, summary
 
@@ -112,9 +116,11 @@ def _aggregate(params, page):
 @frappe.whitelist(methods=["GET"])
 def progress(from_date: str | None = None, to_date: str | None = None,
              company: str | None = None, product_code: str | None = None,
-             market_code: str | None = None, page: str | int = 1):
-    """Return indexed daily carton rollups grouped by company name (A-Z) and product."""
+             market_code: str | None = None, page: str | int = 1,
+             unit: str = "carton"):
+    """Return indexed daily rollups grouped by company name (A-Z) and product."""
     _authorize()
+    unit = _unit(unit)
     start, end = _dates(from_date, to_date)
     try:
         page = int(page)
@@ -132,7 +138,7 @@ def progress(from_date: str | None = None, to_date: str | None = None,
         "product_code": resolved_product,
         "market_code": resolved_market,
     }
-    rows, summary = _aggregate(params, page)
+    rows, summary = _aggregate(params, page, unit)
     total = int(getattr(summary, "total", 0) or 0) if summary else 0
     return {
         "items": [{
@@ -156,7 +162,7 @@ def progress(from_date: str | None = None, to_date: str | None = None,
         "pageSize": PAGE_SIZE,
         "fromDate": str(start),
         "toDate": str(end),
-        "unit": "carton",
+        "unit": unit,
         "cohort": "packed_at",
     }
 
@@ -164,9 +170,10 @@ def progress(from_date: str | None = None, to_date: str | None = None,
 @frappe.whitelist(methods=["GET"])
 def product_details(company: str, product_code: str,
                     from_date: str | None = None, to_date: str | None = None,
-                    market_code: str | None = None):
-    """Return market, color and size carton counts for an expanded company/product row."""
+                    market_code: str | None = None, unit: str = "carton"):
+    """Return market, color and size counts for an expanded company/product row."""
     _authorize()
+    unit = _unit(unit)
     start, end = _dates(from_date, to_date)
     resolved_company, resolved_product, resolved_market = _validate_filters(
         company, product_code, market_code
@@ -176,27 +183,35 @@ def product_details(company: str, product_code: str,
 
     start_dt = datetime.combine(start, datetime.min.time())
     end_dt = datetime.combine(end + timedelta(days=1), datetime.min.time())
-    rows = frappe.db.sql("""
-        SELECT a.market_code,
-               a.color_code,
-               MAX(a.color_name) AS color_name,
-               a.size_code,
-               MAX(a.size_name) AS size_name,
-               COUNT(DISTINCT a.inner_pack_num) AS packed_qty,
-               COUNT(DISTINCT CASE WHEN a.loaded_at IS NOT NULL THEN a.inner_pack_num END) AS preload_qty,
-               COUNT(DISTINCT CASE WHEN a.load_status = 'Shipped' THEN a.inner_pack_num END) AS shipped_qty,
-               COUNT(DISTINCT CASE WHEN EXISTS (
-                   SELECT 1
-                   FROM `tabRFID Scan Detail` d
-                   JOIN `tabRFID Scan Session` s ON s.name = d.session AND s.status = 'Completed'
-                   WHERE d.company = %(company)s
-                     AND d.order_no = a.order_no
-                     AND d.do_no = a.do_no
-                     AND d.disp_pack_num = a.disp_pack_num
-                     AND COALESCE(d.normalized_rfid, '') != ''
-                     AND (a.color_code = '' OR COALESCE(d.color_code, '') = '' OR d.color_code = a.color_code)
-                     AND (a.size_code = '' OR COALESCE(d.size_code, '') = '' OR d.size_code = a.size_code)
-               ) THEN a.inner_pack_num END) AS rfid_qty
+    # Identifiers below are fixed; request input only selects one of these two expressions.
+    if unit == "carton":
+        aggregates = (
+            "COUNT(DISTINCT a.inner_pack_num)",
+            "COUNT(DISTINCT CASE WHEN a.loaded_at IS NOT NULL THEN a.inner_pack_num END)",
+            "COUNT(DISTINCT CASE WHEN a.load_status = 'Shipped' THEN a.inner_pack_num END)",
+            "COUNT(DISTINCT CASE WHEN EXISTS (__SCAN_QUERY__) THEN a.inner_pack_num END)",
+        )
+    else:
+        aggregates = (
+            "SUM(a.quantity)",
+            "SUM(CASE WHEN a.loaded_at IS NOT NULL THEN a.quantity ELSE 0 END)",
+            "SUM(CASE WHEN a.load_status = 'Shipped' THEN a.quantity ELSE 0 END)",
+            "SUM(CASE WHEN EXISTS (__SCAN_QUERY__) THEN a.quantity ELSE 0 END)",
+        )
+    scan = """SELECT 1 FROM `tabRFID Scan Detail` d
+        JOIN `tabRFID Scan Session` s ON s.name = d.session AND s.status = 'Completed'
+        WHERE d.company = %(company)s AND d.order_no = a.order_no
+          AND d.do_no = a.do_no AND d.disp_pack_num = a.disp_pack_num
+          AND COALESCE(d.normalized_rfid, '') != ''
+          AND (a.color_code = '' OR COALESCE(d.color_code, '') = '' OR d.color_code = a.color_code)
+          AND (a.size_code = '' OR COALESCE(d.size_code, '') = '' OR d.size_code = a.size_code)"""
+    query = """
+        SELECT a.market_code, a.color_code, MAX(a.color_name) AS color_name,
+               a.size_code, MAX(a.size_name) AS size_name,
+               __PACKED__ AS packed_qty,
+               __LOADED__ AS preload_qty,
+               __SHIPPED__ AS shipped_qty,
+               __SCANNED__ AS rfid_qty
         FROM `tabFinished Good Pack Archive` a
         WHERE a.company = %(company)s
           AND a.product_code = %(product_code)s
@@ -207,7 +222,10 @@ def product_details(company: str, product_code: str,
         GROUP BY a.market_code, a.color_code, a.size_code
         ORDER BY a.market_code ASC, a.color_code ASC, a.size_code ASC
         LIMIT %(limit)s
-    """, {
+    """
+    for placeholder, expression in zip(("__PACKED__", "__LOADED__", "__SHIPPED__", "__SCANNED__"), aggregates):
+        query = query.replace(placeholder, expression.replace("__SCAN_QUERY__", scan))
+    rows = frappe.db.sql(query, {
         "company": resolved_company,
         "product_code": resolved_product,
         "market_code": resolved_market,
@@ -218,6 +236,7 @@ def product_details(company: str, product_code: str,
     return {
         "company": resolved_company,
         "productCode": resolved_product,
+        "unit": unit,
         "items": [{
             "marketCode": row.market_code or "",
             "colorCode": row.color_code or "",
@@ -255,22 +274,29 @@ def refresh_rollup(company, day, refreshed_at=None):
         SELECT product_code, market_code,
                COUNT(DISTINCT inner_pack_num) AS packed_qty,
                COUNT(DISTINCT CASE WHEN loaded_at IS NOT NULL THEN inner_pack_num END) AS preload_qty,
-               COUNT(DISTINCT CASE WHEN load_status = 'Shipped' THEN inner_pack_num END) AS shipped_qty
+               COUNT(DISTINCT CASE WHEN load_status = 'Shipped' THEN inner_pack_num END) AS shipped_qty,
+               SUM(quantity) AS packed_pieces,
+               SUM(CASE WHEN loaded_at IS NOT NULL THEN quantity ELSE 0 END) AS preload_pieces,
+               SUM(CASE WHEN load_status = 'Shipped' THEN quantity ELSE 0 END) AS shipped_pieces
         FROM `tabFinished Good Pack Archive`
         WHERE company = %(company)s AND is_deleted = 0
             AND packed_at >= %(day)s AND packed_at < %(end)s
         GROUP BY product_code, market_code
     """, args, as_dict=True)
     scans = frappe.db.sql("""
-        SELECT c.product_code, c.market_code, COUNT(DISTINCT c.inner_pack_num) AS rfid_qty
+        SELECT c.product_code, c.market_code,
+               COUNT(DISTINCT c.inner_pack_num) AS rfid_qty,
+               SUM(c.carton_pieces) AS rfid_pieces
         FROM (
-            SELECT DISTINCT inner_pack_num, order_no, do_no, disp_pack_num, product_code, market_code
+            SELECT inner_pack_num, order_no, do_no, disp_pack_num, product_code, market_code,
+                   SUM(quantity) AS carton_pieces
             FROM `tabFinished Good Pack Archive`
             WHERE company = %(company)s AND is_deleted = 0
                 AND packed_at >= %(day)s AND packed_at < %(end)s
                 AND COALESCE(order_no, '') != ''
                 AND COALESCE(do_no, '') != ''
                 AND COALESCE(disp_pack_num, '') != ''
+            GROUP BY inner_pack_num, order_no, do_no, disp_pack_num, product_code, market_code
         ) c
         WHERE EXISTS (
             SELECT 1
@@ -284,7 +310,10 @@ def refresh_rollup(company, day, refreshed_at=None):
         )
         GROUP BY c.product_code, c.market_code
     """, args, as_dict=True)
-    scan_map = {(row.product_code, row.market_code): int(row.rfid_qty or 0) for row in scans}
+    scan_map = {
+        (row.product_code, row.market_code): (int(row.rfid_qty or 0), int(row.rfid_pieces or 0))
+        for row in scans
+    }
     rows = {}
     for row in archive_rows:
         key = (row.product_code, row.market_code)
@@ -292,7 +321,11 @@ def refresh_rollup(company, day, refreshed_at=None):
             "packed_qty": int(row.packed_qty or 0),
             "preload_qty": int(row.preload_qty or 0),
             "shipped_qty": int(row.shipped_qty or 0),
-            "rfid_qty": scan_map.get(key, 0),
+            "rfid_qty": scan_map.get(key, (0, 0))[0],
+            "packed_pieces": int(row.packed_pieces or 0),
+            "preload_pieces": int(row.preload_pieces or 0),
+            "shipped_pieces": int(row.shipped_pieces or 0),
+            "rfid_pieces": scan_map.get(key, (0, 0))[1],
         }
     frappe.db.delete(ROLLUP, {"company": company, "report_date": day})
     for (product, market), counts in rows.items():
@@ -304,6 +337,8 @@ def refresh_rollup(company, day, refreshed_at=None):
             "company": company, "product_code": product, "market_code": market or "",
             "packed_qty": counts["packed_qty"], "preload_qty": counts["preload_qty"],
             "rfid_qty": counts["rfid_qty"], "shipped_qty": counts["shipped_qty"],
+            "packed_pieces": counts["packed_pieces"], "preload_pieces": counts["preload_pieces"],
+            "rfid_pieces": counts["rfid_pieces"], "shipped_pieces": counts["shipped_pieces"],
             "incomplete_rfid_qty": max(0, counts["preload_qty"] - counts["rfid_qty"]),
             "unmapped_scan_qty": max(0, counts["rfid_qty"] - counts["packed_qty"]),
             "scan_coverage_through": coverage, "refreshed_at": refreshed_at,

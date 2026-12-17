@@ -38,6 +38,10 @@ class TestProgressDashboard(unittest.TestCase):
         self.assertIn("to_date: page.main.find('.fg-to-date').val()", script)
         self.assertIn("days < 0 || days > 365", script)
         self.assertNotIn("add_inner_button(__('Làm mới')", script)
+        self.assertIn('<option value="carton">', script)
+        self.assertIn('<option value="piece">', script)
+        self.assertIn('unit: result.unit', script)
+        self.assertNotIn('Tỷ lệ tại mỗi trạm so với số lượng thùng đã đóng', script)
         self.assertIn("Đã đóng thùng", script)
         self.assertIn("Pre-loading", script)
         self.assertIn("Đã quét RFID", script)
@@ -73,7 +77,28 @@ class TestProgressDashboard(unittest.TestCase):
             [12, 8, 6, 4],
         )
         self.assertEqual(result["summary"]["packedQty"], 12)
+        self.assertIn("SUM(r.packed_qty) AS packed_qty", sql.call_args_list[0].args[0])
         self.assertIn("ORDER BY company_name ASC, r.product_code ASC", sql.call_args_list[0].args[0])
+
+        sql.side_effect = [[types.SimpleNamespace(
+            company="COMP-1", company_name="Công ty A", product_code="217H060C",
+            packed_qty=120, preload_qty=80, rfid_qty=60, shipped_qty=40,
+            scan_coverage_through=None,
+        )], [types.SimpleNamespace(
+            total=1, packed_qty=120, preload_qty=80, rfid_qty=60, shipped_qty=40,
+        )]]
+        with patch.object(production_progress.frappe, "session", types.SimpleNamespace(user="mgr"), create=True), \
+             patch.object(production_progress.frappe, "get_roles", return_value=["RFID Report Manager"], create=True), \
+             patch.object(production_progress.frappe, "has_permission", return_value=True, create=True), \
+             patch.object(production_progress.frappe, "db", db, create=True):
+            pieces = production_progress.progress(
+                from_date="2026-12-01", to_date="2026-12-16", company="COMP-1", unit="piece"
+            )
+        self.assertEqual(pieces["unit"], "piece")
+        self.assertEqual(pieces["items"][0]["packedQty"], 120)
+        self.assertIn("SUM(r.packed_pieces) AS packed_qty", sql.call_args_list[2].args[0])
+        self.assertIn("SUM(r.packed_pieces) AS packed_qty", sql.call_args_list[3].args[0])
+        self.assertNotIn("__STAGE_FIELDS__", sql.call_args_list[3].args[0])
 
     def test_product_details_returns_market_color_size_carton_counts(self):
         detail_row = types.SimpleNamespace(
@@ -96,14 +121,27 @@ class TestProgressDashboard(unittest.TestCase):
         self.assertEqual(result["items"][0]["sizeName"], "XL")
         self.assertEqual(result["items"][0]["packedQty"], 5)
         self.assertIn("COUNT(DISTINCT a.inner_pack_num)", sql.call_args_list[0].args[0])
+        with patch.object(production_progress.frappe, "session", types.SimpleNamespace(user="mgr"), create=True), \
+             patch.object(production_progress.frappe, "get_roles", return_value=["RFID Report Manager"], create=True), \
+             patch.object(production_progress.frappe, "has_permission", return_value=True, create=True), \
+             patch.object(production_progress.frappe, "db", db, create=True):
+            pieces = production_progress.product_details(
+                company="COMP-1", product_code="217H060C", unit="piece"
+            )
+        self.assertEqual(pieces["unit"], "piece")
+        self.assertIn("SUM(a.quantity)", sql.call_args_list[1].args[0])
+        self.assertIn("SUM(CASE WHEN EXISTS", sql.call_args_list[1].args[0])
 
     def test_refresh_rollup_counts_distinct_cartons_and_maps_rfid(self):
         inserted = []
         archive_row = types.SimpleNamespace(
             product_code="217H060C", market_code="01",
             packed_qty=3, preload_qty=2, shipped_qty=1,
+            packed_pieces=28, preload_pieces=18, shipped_pieces=8,
         )
-        scan_row = types.SimpleNamespace(product_code="217H060C", market_code="01", rfid_qty=2)
+        scan_row = types.SimpleNamespace(
+            product_code="217H060C", market_code="01", rfid_qty=2, rfid_pieces=16,
+        )
         sql = MagicMock(side_effect=[[archive_row], [scan_row]])
         db = types.SimpleNamespace(
             table_exists=lambda _dt: True,
@@ -131,13 +169,29 @@ class TestProgressDashboard(unittest.TestCase):
         archive_sql = sql.call_args_list[0].args[0]
         self.assertIn("COUNT(DISTINCT inner_pack_num)", archive_sql)
         self.assertIn("WHEN loaded_at IS NOT NULL THEN inner_pack_num", archive_sql)
-        self.assertNotIn("SUM(quantity)", archive_sql)
+        self.assertIn("SUM(quantity) AS packed_pieces", archive_sql)
         self.assertEqual(len(inserted), 2)
         self.assertEqual(inserted[0]["packed_qty"], 3)
         self.assertEqual(inserted[0]["preload_qty"], 2)
         self.assertEqual(inserted[0]["rfid_qty"], 2)
         self.assertEqual(inserted[0]["shipped_qty"], 1)
         self.assertEqual(inserted[0]["incomplete_rfid_qty"], 0)
+        self.assertEqual(
+            [inserted[0][field] for field in
+             ("packed_pieces", "preload_pieces", "rfid_pieces", "shipped_pieces")],
+            [28, 18, 16, 8],
+        )
+        self.assertIn("SUM(quantity) AS carton_pieces", sql.call_args_list[1].args[0])
+
+    def test_invalid_unit_rejected_before_query(self):
+        with patch.object(production_progress.frappe, "session", types.SimpleNamespace(user="mgr"), create=True), \
+             patch.object(production_progress.frappe, "get_roles", return_value=["RFID Report Manager"], create=True), \
+             patch.object(production_progress.frappe, "throw", side_effect=ValueError, create=True), \
+             patch.object(production_progress.frappe, "ValidationError", ValueError, create=True), \
+             patch.object(production_progress.frappe, "db", MagicMock(), create=True):
+            for invalid in ("pieces", "Piece", "", ["piece"]):
+                with self.assertRaises(ValueError):
+                    production_progress.progress(unit=invalid)
 
 
 if __name__ == "__main__":
