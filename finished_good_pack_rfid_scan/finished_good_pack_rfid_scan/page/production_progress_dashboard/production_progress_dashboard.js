@@ -16,12 +16,13 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         filters[field.fieldname] = page.add_field(field);
     });
 
-    page.set_primary_action(__('Xem báo cáo'), () => page.main.find('.fg-date-filters')[0].requestSubmit());
+    page.set_primary_action(__('Xem báo cáo'), () => datesReady.then(() =>
+        page.main.find('.fg-date-filters')[0].requestSubmit()));
     page.main.html(`
         <div class="fg-progress-root">
             <form class="fg-date-filters" aria-label="${frappe.utils.escape_html(__('Lọc theo ngày đóng thùng'))}">
-                <label>${__('Từ ngày')} <input class="fg-from-date form-control" type="date" required></label>
-                <label>${__('Đến ngày')} <input class="fg-to-date form-control" type="date" required></label>
+                <div class="fg-date-from"></div>
+                <div class="fg-date-to"></div>
                 <label>${__('Đơn vị')}
                     <select class="fg-unit form-control" aria-label="${frappe.utils.escape_html(__('Đơn vị'))}">
                         <option value="carton">${__('Thùng')}</option>
@@ -35,13 +36,24 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             <div class="fg-progress-pager mt-3"></div>
         </div>
     `);
-    page.main.find('.fg-from-date').val(frappe.datetime.month_start());
-    page.main.find('.fg-to-date').val(frappe.datetime.get_today());
-    page.main.find('.fg-unit').on('change', () => page.main.find('.fg-date-filters')[0].requestSubmit());
+    const dates = {};
+    const datesReady = Promise.all([
+        { fieldname: 'from_date', label: __('Từ ngày'), selector: '.fg-date-from', value: frappe.datetime.month_start() },
+        { fieldname: 'to_date', label: __('Đến ngày'), selector: '.fg-date-to', value: frappe.datetime.get_today() }
+    ].map(({ fieldname, label, selector, value }) => {
+        dates[fieldname] = frappe.ui.form.make_control({
+            parent: page.main.find(selector)[0],
+            df: { fieldtype: 'Date', fieldname, label, reqd: 1 },
+            render_input: true
+        });
+        return dates[fieldname].set_value(value);
+    }));
+    page.main.find('.fg-unit').on('change', () => datesReady.then(() =>
+        page.main.find('.fg-date-filters')[0].requestSubmit()));
     page.main.find('.fg-date-filters').on('submit', function (event) {
         event.preventDefault();
-        const start = page.main.find('.fg-from-date').val();
-        const end = page.main.find('.fg-to-date').val();
+        const start = dates.from_date.get_value();
+        const end = dates.to_date.get_value();
         const days = Math.round((Date.parse(end) - Date.parse(start)) / 86400000);
         if (!Number.isFinite(days) || days < 0 || days > 365) {
             frappe.msgprint(__('Chọn khoảng ngày hợp lệ, tối đa 366 ngày.'));
@@ -60,8 +72,8 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
     function filterArgs(pageNumber) {
         return {
             page: pageNumber,
-            from_date: page.main.find('.fg-from-date').val(),
-            to_date: page.main.find('.fg-to-date').val(),
+            from_date: dates.from_date.get_value(),
+            to_date: dates.to_date.get_value(),
             unit: page.main.find('.fg-unit').val(),
             company: filters.company.get_value() || undefined,
             product_code: filters.product_code.get_value() || undefined,
@@ -345,7 +357,8 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
             .fg-progress-root { display: flex; flex-direction: column; gap: 16px; }
             .fg-date-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
             .fg-date-filters label { display: flex; flex-direction: column; gap: 4px; margin: 0; font-weight: 500; }
-            .fg-date-filters input { min-width: 165px; }
+            .fg-date-filters .frappe-control { min-width: 165px; }
+            .fg-date-filters .frappe-control .form-group { margin-bottom: 0; }
             .fg-date-filters select { min-width: 110px; }
             .fg-date-filters button { align-self: end; }
             .fg-process-card, .fg-company-card {
@@ -388,5 +401,5 @@ frappe.pages['production-progress-dashboard'].on_page_load = function (wrapper) 
         document.head.appendChild(style);
     }
 
-    load(1);
+    datesReady.then(() => load(1));
 };
