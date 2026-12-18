@@ -10,7 +10,8 @@
   const status = key => { $('photo-status').textContent = key ? t(key) : ''; };
   const errorText = error => {
     const catalog = window.FinishedGoodRfidCatalog?.[window.RfidI18n.language] || {};
-    return catalog[error?.code] ? t(error.code) : t('ui.photo_failed');
+    const detail = catalog[error?.code] ? t(error.code) : t('ui.photo_failed');
+    return error?.status ? `${detail} (${t('ui.photo_http_status', { status: error.status })})` : detail;
   };
   const uuid = () => {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
@@ -30,8 +31,9 @@
       progress.setAttribute('aria-label', item.file.name); row.append(progress);
       row.append(element('small', item.error || (item.state === 'saved' ? t('ui.photo_saved') : t('ui.photo_uploading'))));
       if (item.state === 'failed') {
+        row.setAttribute('role', 'alert'); progress.value = 0;
         const retry = element('button', t('ui.photo_retry'), 'btn btn-default'); retry.type = 'button'; retry.disabled = busy;
-        retry.onclick = () => { item.state = 'waiting'; item.error = ''; runQueue(); };
+        retry.onclick = () => { item.state = 'waiting'; item.error = ''; item.progress = 0; status(''); runQueue(); };
         const remove = element('button', t('ui.photo_remove'), 'btn btn-default'); remove.type = 'button'; remove.disabled = busy;
         remove.onclick = () => { queue = queue.filter(row => row !== item); renderQueue(); };
         row.append(retry, remove);
@@ -56,9 +58,10 @@
       let result;
       try { result = JSON.parse(xhr.responseText).message; } catch { /* Gateway failures may return HTML. */ }
       if (xhr.status >= 200 && xhr.status < 300 && result?.success) resolve(result.data);
-      else reject({ code: result?.errorCode || (xhr.status === 413 ? 'error.photo_size' : 'ui.photo_failed') });
+      else reject({ code: result?.errorCode || (xhr.status === 413 ? 'error.photo_size' : 'ui.photo_failed'), status: xhr.status });
     };
-    xhr.onerror = xhr.ontimeout = () => reject({ code: navigator.onLine ? 'ui.photo_failed' : 'ui.photo_network' });
+    xhr.onerror = () => reject({ code: navigator.onLine ? 'ui.photo_connection_error' : 'ui.photo_network' });
+    xhr.ontimeout = () => reject({ code: 'ui.photo_timeout' });
     xhr.send(form);
   });
   const runQueue = () => {
@@ -70,7 +73,7 @@
           item.state = 'uploading'; renderQueue();
           if (!item.file.size || item.file.size > MAX_BYTES) throw { code: 'error.photo_size' };
           await upload(item); item.state = 'saved'; item.progress = 100;
-        } catch (error) { item.state = 'failed'; item.error = errorText(error); }
+        } catch (error) { item.state = 'failed'; item.error = errorText(error); item.progress = 0; status('ui.photo_upload_failed'); }
         renderQueue();
       }
     })().finally(async () => {
@@ -81,7 +84,7 @@
   const addFiles = files => {
     if (!navigator.onLine) { status('ui.photo_network'); return; }
     for (const file of files) queue.push({ file, requestId: uuid(), progress: 0, state: 'waiting', error: '' });
-    runQueue();
+    status(''); runQueue();
   };
   const loadPhotos = async (reset = false) => {
     if (loading || !scope) return;
@@ -112,7 +115,8 @@
         $('photo-grid').append(card);
       }
       cursor = result.nextCursor; $('more-photos').hidden = !cursor;
-      status($('photo-grid').children.length ? '' : 'ui.photo_empty');
+      if (queue.some(row => row.state === 'failed')) status('ui.photo_upload_failed');
+      else status($('photo-grid').children.length ? '' : 'ui.photo_empty');
     } catch (error) { $('photo-status').textContent = errorText(error); }
     finally { loading = false; $('more-photos').disabled = false; $('reload-photos').disabled = false; }
   };

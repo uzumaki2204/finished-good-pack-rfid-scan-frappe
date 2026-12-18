@@ -103,7 +103,7 @@ Bản `0.1.24` giữ Trang chủ/Làm mới/Hoàn thành ở thanh cố định 
 
 ## Ảnh phiên RFID (0.1.25)
 
-Form hoàn thành và thanh thao tác phiên lịch sử có nút **Hình ảnh**. Ảnh tùy chọn, không giới hạn số lượng mỗi phiên; thư viện tải 24 ảnh/lần. Chỉ tải khi có mạng, có tiến trình từng ảnh, thử lại và xác nhận xóa. Không lưu hàng đợi ảnh offline. Đóng thư viện khi có ảnh lỗi yêu cầu xác nhận bỏ các ảnh chưa tải; ảnh đã lưu vẫn giữ nếu hủy form hoàn thành.
+Form hoàn thành và thanh thao tác phiên lịch sử có nút **Hình ảnh**. Ảnh tùy chọn, không giới hạn số lượng mỗi phiên; thư viện tải 24 ảnh/lần. Chỉ tải khi có mạng, có tiến trình từng ảnh, thử lại và xác nhận xóa. Khi tải thất bại, thư viện báo lỗi chung và lý do cạnh tên ảnh; hiển thị mã HTTP nếu máy chủ có phản hồi, phân biệt mất kết nối và hết thời gian chờ. Không lưu hàng đợi ảnh offline. Đóng thư viện khi có ảnh lỗi yêu cầu xác nhận bỏ các ảnh chưa tải; ảnh đã lưu vẫn giữ nếu hủy form hoàn thành.
 
 Máy chủ chỉ nhận JPEG, PNG, WebP tĩnh, tối đa 20 MiB và 40 triệu pixel mỗi ảnh. Pillow sửa chiều xoay EXIF, thu nhỏ cạnh dài đến 2048px (không phóng lớn), chuyển WebP quality 80 và xóa metadata. Thumbnail tối đa 320px. Không giữ bản gốc. File riêng tư gắn vào RFID Session Photo; mỗi API kiểm tra lại thiết bị được duyệt, công ty và thiết bị sở hữu phiên. Request UUID ngăn retry tạo bản sao; bản ghi xóa giữ request key để tránh retry khôi phục ảnh.
 
